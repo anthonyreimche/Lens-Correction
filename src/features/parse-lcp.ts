@@ -5,7 +5,7 @@
 // local name and ignores prefixes. Imported profiles are stored in the LCP
 // library (IndexedDB) and matched live, like Lensfun.
 
-import type { PresetImporterContribution } from "../types/safelight";
+import type { PresetImporterContribution } from "../safelight";
 import { EXT_ID } from "../params";
 import type { AdobeProfile, AdobeEntry } from "./adobe-model";
 import { idbDelete, idbEntries, idbGetAll, idbSet } from "../storage";

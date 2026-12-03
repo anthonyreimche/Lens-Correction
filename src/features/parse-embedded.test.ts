@@ -1,9 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import type { CatalogPhoto, SafelightAPI } from "../types/safelight";
+import type { CatalogPhoto, SafelightAPI } from "../safelight";
 import { embeddedCatalogHook } from "./parse-embedded";
 import { fromEmbeddedCache, toEmbeddedCache } from "./embedded";
 import { RAF_META_BYTES } from "./parse-raf";
 import { GFX100RF_META_RAF_BASE64 } from "./__fixtures__/gfx100rf-meta";
+import { fakePhoto } from "../fake-photo";
 
 const storage = vi.hoisted(() => ({
   idbHas: vi.fn(async (_store: string, _key: string) => false),
@@ -25,12 +26,12 @@ function dirWith(file: File) {
   return { getFileHandle, dir: { getFileHandle } as unknown as FileSystemDirectoryHandle };
 }
 
-const GFX_PHOTO: CatalogPhoto = {
+const GFX_PHOTO: CatalogPhoto = fakePhoto({
   id: "gfx",
   exif: { cameraMake: "FUJIFILM", cameraModel: "GFX100RF", focalLength: 35 },
   width: 11648,
   height: 8736,
-};
+});
 
 /** Minimal big-endian DNG whose OpcodeList3 holds one FixVignetteRadial. */
 function dngWithVignette(k: [number, number, number]): ArrayBuffer {
@@ -135,12 +136,12 @@ describe("embeddedCatalogHook — Fujifilm RAF", () => {
 
 describe("embeddedCatalogHook — DNG", () => {
   it("still caches the OpcodeList3 vignette through the Adobe model", async () => {
-    const photo: CatalogPhoto = {
+    const photo: CatalogPhoto = fakePhoto({
       id: "dng",
       exif: { cameraMake: "Leica", cameraModel: "Q3", lens: "Summilux 28", focalLength: 28 },
       width: 6000,
       height: 4000,
-    };
+    });
     const { dir } = dirWith(new File([dngWithVignette([-0.2, 0.05, 0.01])], "L1000001.DNG"));
 
     await embeddedCatalogHook(apiWith(true)).onPhotoImport!({ photo, dir, fileName: "L1000001.DNG" });

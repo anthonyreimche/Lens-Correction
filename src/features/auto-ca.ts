@@ -4,7 +4,7 @@
 // per-channel radial scale (the linear TCA model) that best aligns the red and
 // blue channels to green. No lens profile required.
 
-import type { SafelightAPI } from "../types/safelight";
+import type { SafelightAPI } from "../safelight";
 
 const MAX_DIM = 1024; // analysis resolution cap
 const SCALES = 21; // candidate scales per channel

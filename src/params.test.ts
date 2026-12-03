@@ -103,3 +103,30 @@ describe("computeStageUniforms — auto-crop", () => {
     expect(cropOf(state(manual), lensfun({ distortion: null }))).toBe(1);
   });
 });
+
+describe("computeStageUniforms — CA reach", () => {
+  const size = { width: 6000, height: 4000 };
+  const halfDiag = 0.5 * Math.hypot(6000, 4000);
+
+  it("reaches nothing while no CA is corrected, or without a size", () => {
+    expect(ca(computeStageUniforms(state({ caEnabled: false }), lensfun(), 1.5, size), "caReach")).toBe(0);
+    expect(ca(computeStageUniforms(state(), lensfun(), 1.5), "caReach")).toBe(0);
+  });
+
+  it("covers a linear profile's largest shift at the corners, plus the read's own pixel", () => {
+    const u = computeStageUniforms(state(), lensfun({ tca: { model: "linear", k: [1.0004, 0.9997] } }), 1.5, size);
+    expect(ca(u, "caReach")).toBe(Math.ceil(0.0004 * halfDiag) + 2);
+  });
+
+  it("covers the manual slider's shift, which grows with the radius squared", () => {
+    const u = computeStageUniforms(state({ mode: "manual", chromaticAberration: 100 }), null, 1.5, size);
+    expect(ca(u, "caReach")).toBe(Math.ceil(0.032 * halfDiag) + 2);
+  });
+
+  it("covers a polynomial profile at least as far as its corner shift", () => {
+    const u = computeStageUniforms(state(), lensfun(), 1.5, size);
+    const rt = 5 / 3;
+    const corner = Math.max(Math.abs(1e-4 * rt * rt - 2e-4 * rt), Math.abs(-5e-5 * rt * rt + 1e-4 * rt));
+    expect(ca(u, "caReach")).toBeGreaterThanOrEqual(Math.ceil(corner * halfDiag) + 2);
+  });
+});

@@ -1,6 +1,6 @@
 {
   "name": "safelight-lens-correction",
-  "version": "1.2.5",
+  "version": "1.3.0",
   "description": "Lens Correction extension for Safelight, powered by the Lensfun database.",
   "license": "MIT",
   "author": "Anthony Reimche",
@@ -11,12 +11,15 @@
     "build:db": "node scripts/convert-lensfun-db.mjs",
     "test": "vitest run",
     "test:gpu": "node test/gpu/run.cjs",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "update-types": "node scripts/update-types.mjs"
   },
   "devDependencies": {
+    "@types/react": "^19.3.3",
     "jsdom": "^29.1.1",
     "rolldown": "^1.1.3",
     "typescript": "~5.7.0",
-    "vitest": "^2.1.0"
+    "vitest": "^2.1.0",
+    "zustand": "^5.1.0"
   }
 }

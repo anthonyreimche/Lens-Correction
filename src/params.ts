@@ -115,6 +115,40 @@ function qk(stageId: string, key: string): string {
   return `${stageId}.${key}`;
 }
 
+const REACH_STEPS = 64;
+
+/** How far the CA pass reads from a pixel, in decoded pixels: the largest
+ *  shift of red or blue out to the corners (stages.ts caStage's scales at each
+ *  radius, times that radius's distance), plus the bilinear read's own pixel
+ *  and one more. 0 while nothing is corrected. */
+export function caReach(value: (key: string) => number, size: { width: number; height: number }): number {
+  const model = value("tcaModel");
+  const manual = value("caManual");
+  if (model === 0 && !(manual > 0.001)) return 0;
+  let shift = 0;
+  for (let i = 1; i <= REACH_STEPS; i++) {
+    const rr = i / REACH_STEPS;
+    let sclR = 1;
+    let sclB = 1;
+    if (model === 1) {
+      sclR = value("tcaKR");
+      sclB = value("tcaKB");
+    } else if (model === 2) {
+      const rt = rr * value("tcaRScale");
+      sclR = value("tcaBR") * rt * rt + value("tcaCR") * rt + value("tcaKR");
+      sclB = value("tcaBB") * rt * rt + value("tcaCB") * rt + value("tcaKB");
+    }
+    if (manual > 0.001) {
+      const ofs = (manual / 100) * 0.008 * rr * rr * 4;
+      sclR += ofs;
+      sclB -= ofs;
+    }
+    shift = Math.max(shift, Math.abs(sclR - 1) * rr, Math.abs(sclB - 1) * rr);
+  }
+  if (!(shift > 0)) return 0;
+  return Math.ceil(shift * 0.5 * Math.hypot(size.width, size.height)) + 2;
+}
+
 /**
  * Turn the user's intent + the resolved profile into the flat param-bag values
  * the four GPU stages read. Mirrors src/rendering/webgl/renderer.ts lens
@@ -122,11 +156,14 @@ function qk(stageId: string, key: string): string {
  *
  * `aspect` is the image's width/height (for CPU auto-crop and the CA prepass's
  * radius normalization; the in-shader stages use the engine's uImageAspect).
+ * `size` is the decoded photo's pixels, which the CA stage's reach is counted
+ * in; without it the reach is 0.
  */
 export function computeStageUniforms(
   state: LensState,
   profile: ResolvedProfile | null,
   aspect: number,
+  size?: { width: number; height: number },
 ): Record<string, number> {
   const out: Record<string, number> = {};
   const set = (stageId: string, key: string, value: number) => {
@@ -195,6 +232,7 @@ export function computeStageUniforms(
     set(STAGE.ca, "tcaCB", 0);
     set(STAGE.ca, "tcaRScale", 1);
   }
+  set(STAGE.ca, "caReach", size ? caReach((key) => out[qk(STAGE.ca, key)], size) : 0);
 
   // ── Vignetting (scene-linear) ──
   set(STAGE.vignette, "vigManual", mode === "manual" ? state.vignetting : 0);

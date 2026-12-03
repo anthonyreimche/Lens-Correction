@@ -12,7 +12,7 @@
 // Other proprietary RAWs (Sony ARW / Panasonic RW2, …) keep their correction
 // data in maker notes instead — a documented next increment.
 
-import type { SafelightAPI, CatalogHooksContribution, CatalogPhoto } from "../types/safelight";
+import type { SafelightAPI, CatalogHooksContribution, CatalogPhoto } from "../safelight";
 import type { ResolvedProfile } from "../db/types";
 import { EXT_ID } from "../params";
 import type { AdobeProfile } from "./adobe-model";

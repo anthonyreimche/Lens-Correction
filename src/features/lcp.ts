@@ -2,7 +2,7 @@
 // Resolve a photo against the imported Adobe Lens Profile (.lcp) library: match
 // the EXIF lens to a stored profile and convert its coefficients for the shot.
 
-import type { ExifData } from "../types/safelight";
+import type { ExifData } from "../safelight";
 import type { ResolvedProfile } from "../db/types";
 import { adobeToResolved, type AdobeProfile } from "./adobe-model";
 import { lcpLibrary } from "./parse-lcp";

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { CatalogStoreState, DevelopStoreState, PanelContribution, SafelightAPI, StoreApi } from "./types/safelight";
+import type { DevelopState, PanelContribution, SafelightAPI } from "./safelight";
 import { activate, deactivate } from "./index";
 
 vi.mock("./db/loader", () => ({
@@ -9,7 +9,16 @@ vi.mock("./db/loader", () => ({
   importedLensFiles: () => Promise.resolve([]),
 }));
 
-function store<T>(initial: T): StoreApi<T> {
+interface FakeStore<T> {
+  (): T;
+  getState(): T;
+  setState(patch: Partial<T>): void;
+  subscribe(listener: (state: T, prev: T) => void): () => void;
+}
+
+type FakeDevelop = Pick<DevelopState, "photoId" | "paramBag" | "setParam" | "setDynParam" | "setDynParams" | "commitEdit">;
+
+function store<T>(initial: T): FakeStore<T> {
   let state = initial;
   const listeners = new Set<(state: T, prev: T) => void>();
   return Object.assign(() => state, {
@@ -27,14 +36,13 @@ function store<T>(initial: T): StoreApi<T> {
 }
 
 function fakeApi(panels: PanelContribution[]): SafelightAPI {
-  const develop = store<DevelopStoreState>({
+  const develop = store<FakeDevelop>({
     photoId: null,
-    params: {},
     paramBag: {},
     setParam: () => {},
     setDynParam: () => {},
     setDynParams: () => {},
-    commitEdit: () => {},
+    commitEdit: async () => {},
   });
   const api = {
     react: { createElement: () => null },
@@ -42,8 +50,8 @@ function fakeApi(panels: PanelContribution[]): SafelightAPI {
     settings: { get: <T>(_key: string, fallback: T): T => fallback, set: () => {}, onChange: () => () => {} },
     stores: {
       useDevelopStore: develop,
-      useCatalogStore: store<CatalogStoreState>({ photos: [] }),
-      create: <T>(init: () => T) => store(init()),
+      useCatalogStore: store({ photos: [] }),
+      create: () => <T>(init: () => T) => store(init()),
     },
     registerSettings: () => {},
     registerPanel: (p: PanelContribution) => void panels.push(p),

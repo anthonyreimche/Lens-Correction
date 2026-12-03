@@ -4,7 +4,7 @@
 // available and caches a per-photo ResolvedProfile in IndexedDB keyed by photo
 // id; this reads it back at develop time.
 
-import type { SafelightAPI } from "../types/safelight";
+import type { SafelightAPI } from "../safelight";
 import type { ResolvedProfile } from "../db/types";
 import { idbGet } from "../storage";
 

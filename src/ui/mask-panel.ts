@@ -6,7 +6,7 @@
 // aberration and Auto CA stay the photo's: distortion and CA run before mask
 // coverage is known, and Auto CA measures the whole photo.
 
-import type { SafelightAPI } from "../types/safelight";
+import type { SafelightAPI } from "../safelight";
 import { STAGE } from "../params";
 
 interface MaskSlider {
@@ -51,18 +51,19 @@ export function createLensMaskPanel(api: SafelightAPI) {
       });
     };
 
-    return h(
-      "div",
-      { style: { display: "flex", flexDirection: "column", gap: 1 } },
-      slider(VIGNETTING),
-      slider(DEFRINGE),
-      h(
-        api.ui!.Button,
-        { variant: "ghost", size: "sm", full: true, onClick: () => setAdvancedOpen(!advancedOpen) },
-        (advancedOpen ? "▾ " : "▸ ") + "Advanced defringe",
-      ),
-      advancedOpen ? HUES.map(slider) : null,
-    );
+    return h(api.ui.Stack, {
+      gap: 2,
+      children: [
+        slider(VIGNETTING),
+        slider(DEFRINGE),
+        h(
+          api.ui.Button,
+          { key: "advanced", variant: "ghost", size: "sm", full: true, onClick: () => setAdvancedOpen(!advancedOpen) },
+          (advancedOpen ? "▾ " : "▸ ") + "Advanced defringe",
+        ),
+        advancedOpen ? HUES.map(slider) : null,
+      ],
+    });
   }
 
   return LensMaskPanel;

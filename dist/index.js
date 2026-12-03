@@ -129,6 +129,38 @@ function normalizeState(raw, autoApply) {
 function qk(stageId, key) {
 	return `${stageId}.${key}`;
 }
+const REACH_STEPS = 64;
+/** How far the CA pass reads from a pixel, in decoded pixels: the largest
+*  shift of red or blue out to the corners (stages.ts caStage's scales at each
+*  radius, times that radius's distance), plus the bilinear read's own pixel
+*  and one more. 0 while nothing is corrected. */
+function caReach(value, size) {
+	const model = value("tcaModel");
+	const manual = value("caManual");
+	if (model === 0 && !(manual > .001)) return 0;
+	let shift = 0;
+	for (let i = 1; i <= REACH_STEPS; i++) {
+		const rr = i / REACH_STEPS;
+		let sclR = 1;
+		let sclB = 1;
+		if (model === 1) {
+			sclR = value("tcaKR");
+			sclB = value("tcaKB");
+		} else if (model === 2) {
+			const rt = rr * value("tcaRScale");
+			sclR = value("tcaBR") * rt * rt + value("tcaCR") * rt + value("tcaKR");
+			sclB = value("tcaBB") * rt * rt + value("tcaCB") * rt + value("tcaKB");
+		}
+		if (manual > .001) {
+			const ofs = manual / 100 * .008 * rr * rr * 4;
+			sclR += ofs;
+			sclB -= ofs;
+		}
+		shift = Math.max(shift, Math.abs(sclR - 1) * rr, Math.abs(sclB - 1) * rr);
+	}
+	if (!(shift > 0)) return 0;
+	return Math.ceil(shift * .5 * Math.hypot(size.width, size.height)) + 2;
+}
 /**
 * Turn the user's intent + the resolved profile into the flat param-bag values
 * the four GPU stages read. Mirrors src/rendering/webgl/renderer.ts lens
@@ -136,8 +168,10 @@ function qk(stageId, key) {
 *
 * `aspect` is the image's width/height (for CPU auto-crop and the CA prepass's
 * radius normalization; the in-shader stages use the engine's uImageAspect).
+* `size` is the decoded photo's pixels, which the CA stage's reach is counted
+* in; without it the reach is 0.
 */
-function computeStageUniforms(state, profile, aspect) {
+function computeStageUniforms(state, profile, aspect, size) {
 	const out = {};
 	const set = (stageId, key, value) => {
 		out[qk(stageId, key)] = value;
@@ -191,6 +225,7 @@ function computeStageUniforms(state, profile, aspect) {
 		set(STAGE.ca, "tcaCB", 0);
 		set(STAGE.ca, "tcaRScale", 1);
 	}
+	set(STAGE.ca, "caReach", size ? caReach((key) => out[qk(STAGE.ca, key)], size) : 0);
 	set(STAGE.vignette, "vigManual", mode === "manual" ? state.vignetting : 0);
 	if (useProfile && profile.vignetting && state.vignetteEnabled) {
 		set(STAGE.vignette, "vigK1", profile.vignetting.k[0]);
@@ -422062,8 +422097,11 @@ function canonicalMaker(raw) {
 function lensMaker(lens) {
 	return canonicalMaker(lens.cameras?.[0]?.maker ?? lens.maker);
 }
+/** The maker and the model, the maker once: most Lensfun models already start
+*  with it ("Tamron AF 18-400mm…"). */
 function lensDisplayName(lens) {
-	return `${lensMaker(lens)} ${lens.model}`;
+	const maker = lensMaker(lens);
+	return lens.model.toLowerCase().startsWith(`${maker.toLowerCase()} `) ? lens.model : `${maker} ${lens.model}`;
 }
 function compact(s) {
 	return s.toLowerCase().replace(/[^a-z0-9]/g, "");
@@ -422950,18 +422988,29 @@ const caStage = {
 		tcaModel: 0,
 		caManual: 0
 	},
-	uniforms: [{
-		key: "tcaModel",
-		glslType: "int",
-		default: 0,
-		computed: true
-	}, {
-		key: "caManual",
-		glslType: "float",
-		default: 0,
-		computed: true
-	}],
+	windowSafe: true,
+	uniforms: [
+		{
+			key: "tcaModel",
+			glslType: "int",
+			default: 0,
+			computed: true
+		},
+		{
+			key: "caManual",
+			glslType: "float",
+			default: 0,
+			computed: true
+		},
+		{
+			key: "caReach",
+			glslType: "float",
+			default: 0,
+			computed: true
+		}
+	],
 	passes: [{
+		reach: { key: "caReach" },
 		uniforms: [
 			{
 				key: "tcaModel",
@@ -423025,7 +423074,7 @@ const caStage = {
 			}
 		],
 		glsl: `
-        vec2 cen = vUv - 0.5;
+        vec2 cen = sourceUv(vUv) - 0.5;
         vec2 phys = vec2(cen.x * caAspect, cen.y);
         float halfDiag = 0.5 * sqrt(caAspect * caAspect + 1.0);
         float rr = length(phys) / halfDiag;
@@ -423045,12 +423094,12 @@ const caStage = {
           sclR += ofs;
           sclB -= ofs;
         }
-        vec2 uvR = 0.5 + cen * sclR;
-        vec2 uvB = 0.5 + cen * sclB;
+        vec2 uvR = clamp(0.5 + cen * sclR, 0.0, 1.0);
+        vec2 uvB = clamp(0.5 + cen * sclB, 0.0, 1.0);
         c = vec3(
-          readPrev(clamp(uvR, 0.0, 1.0)).r,
+          readPrev((uvR - uPassRect.xy) / uPassRect.zw).r,
           readPrev(vUv).g,
-          readPrev(clamp(uvB, 0.0, 1.0)).b
+          readPrev((uvB - uPassRect.xy) / uPassRect.zw).b
         );
       `
 	}],
@@ -423064,6 +423113,12 @@ const vignetteStage = {
 	id: STAGE.vignette,
 	name: "Lens Vignetting",
 	phase: "scene-linear",
+	dormantWhen: {
+		vigK1: 0,
+		vigK2: 0,
+		vigK3: 0,
+		vigManual: 0
+	},
 	uniforms: [
 		{
 			key: "vigK1",
@@ -423224,7 +423279,7 @@ const alwaysStages = [
 //#endregion
 //#region src/controller.ts
 let api;
-let uiStore = null;
+let uiStore;
 let unsubDevelop = null;
 let resolveSeq = 0;
 let cacheKey = "";
@@ -423235,7 +423290,7 @@ function getUIStore() {
 function initController(a) {
 	api = a;
 	const autoApply = api.settings.get("autoApply", true);
-	uiStore = api.stores.create(() => ({
+	uiStore = api.stores.create()(() => ({
 		profile: null,
 		detectedName: null,
 		source: null,
@@ -423247,7 +423302,8 @@ function initController(a) {
 	}));
 	for (const s of alwaysStages) api.registerProcessingStage(s);
 	unsubDevelop = api.stores.useDevelopStore.subscribe((s, prev) => {
-		if (s.photoId !== prev.photoId || s.paramBag?.[STATE_KEY] !== prev.paramBag?.[STATE_KEY]) recompute();
+		const sizeChanged = s.sourceSize?.native !== prev.sourceSize?.native || s.sourceSize?.fullWidth !== prev.sourceSize?.fullWidth || s.sourceSize?.fullHeight !== prev.sourceSize?.fullHeight;
+		if (s.photoId !== prev.photoId || s.paramBag?.[STATE_KEY] !== prev.paramBag?.[STATE_KEY] || sizeChanged) recompute();
 	});
 	loadLensDb().then(() => recompute());
 	recompute();
@@ -423300,6 +423356,21 @@ function photoAspect$1(photo) {
 	const W = swap ? h : w;
 	const H = swap ? w : h;
 	return H > 0 ? W / H : 1.5;
+}
+/** The open photo's decoded pixels, which the CA reach is counted in: Develop's
+*  own once it has decoded the photo, otherwise the catalogue's size. */
+function decodedSize(dev, photo) {
+	const source = dev.sourceSize;
+	if (source?.native && source.fullWidth > 0 && source.fullHeight > 0) return {
+		width: source.fullWidth,
+		height: source.fullHeight
+	};
+	const w = photo?.width ?? 0;
+	const h = photo?.height ?? 0;
+	return w > 0 && h > 0 ? {
+		width: w,
+		height: h
+	} : void 0;
 }
 async function resolveProfile(state, photo, aspect) {
 	const exif = photo?.exif ?? {};
@@ -423355,7 +423426,7 @@ async function recompute() {
 		cacheKey = key;
 		cacheProfile = profile;
 	}
-	const uniforms = computeStageUniforms(state, profile, aspect);
+	const uniforms = computeStageUniforms(state, profile, aspect, decodedSize(api.stores.useDevelopStore.getState(), photo));
 	api.stores.useDevelopStore.getState().setDynParams(uniforms);
 	const db = getCachedLensDb();
 	let detectedName = profile?.lensName ?? null;
@@ -423636,14 +423707,6 @@ function createLensPanel(api) {
 	const ui = api.ui;
 	const useUI = getUIStore();
 	const commit = (label) => void api.stores.useDevelopStore.getState().commitEdit(label);
-	const text = {
-		color: "var(--color-text-primary)",
-		fontSize: 11
-	};
-	const subtext = {
-		color: "var(--color-text-secondary)",
-		fontSize: 11
-	};
 	function ModeToggle(props) {
 		return h(ui.SegmentedControl, {
 			value: props.mode,
@@ -423652,54 +423715,8 @@ function createLensPanel(api) {
 			size: "sm"
 		});
 	}
-	function Toggle(props) {
-		return h("label", { style: {
-			display: "flex",
-			alignItems: "center",
-			gap: 6,
-			...text,
-			cursor: "pointer",
-			userSelect: "none",
-			padding: "1px 0"
-		} }, h("input", {
-			type: "checkbox",
-			checked: props.checked,
-			onChange: props.onChange,
-			style: {
-				width: 12,
-				height: 12,
-				accentColor: "var(--color-accent)"
-			}
-		}), props.label);
-	}
-	function FallbackSlider(props) {
-		return h("div", { style: {
-			display: "flex",
-			flexDirection: "column",
-			gap: 1,
-			padding: "1px 0"
-		} }, h("div", { style: {
-			display: "flex",
-			justifyContent: "space-between",
-			...subtext
-		} }, h("span", null, props.label), h("span", null, String(Math.round(props.value)))), h("input", {
-			type: "range",
-			min: props.min,
-			max: props.max,
-			step: props.step,
-			value: props.value,
-			onChange: (e) => props.onChange(Number(e.target.value)),
-			onMouseUp: props.onCommit,
-			onTouchEnd: props.onCommit,
-			style: {
-				width: "100%",
-				accentColor: "var(--color-accent)"
-			}
-		}));
-	}
-	const Slider = api.components && api.components.Slider || FallbackSlider;
 	function slider(label, key, value, min, max) {
-		return h(Slider, {
+		return h(api.components.Slider, {
 			key: label,
 			label,
 			value,
@@ -423708,6 +423725,13 @@ function createLensPanel(api) {
 			step: 1,
 			onChange: (v) => updateState({ [key]: v }),
 			onCommit: () => commit(`Lens ${label}`)
+		});
+	}
+	function toggle(label, key, checked) {
+		return h(ui.Toggle, {
+			label,
+			checked,
+			onChange: (v) => updateState({ [key]: v }, `Lens ${label} ${v ? "on" : "off"}`)
 		});
 	}
 	function PickerDialog(props) {
@@ -423729,7 +423753,7 @@ function createLensPanel(api) {
 				display: "flex",
 				alignItems: "center",
 				justifyContent: "center",
-				background: "rgba(0,0,0,0.5)"
+				background: ui.tokens.scrim
 			}
 		}, h("div", { style: {
 			width: 400,
@@ -423739,7 +423763,7 @@ function createLensPanel(api) {
 			background: "var(--color-surface-1)",
 			border: "1px solid var(--color-border)",
 			borderRadius: 8,
-			boxShadow: "0 10px 30px rgba(0,0,0,0.4)"
+			boxShadow: ui.tokens.shadowMenu
 		} }, h("div", { style: {
 			padding: 8,
 			borderBottom: "1px solid var(--color-border)"
@@ -423754,39 +423778,40 @@ function createLensPanel(api) {
 			overflowY: "auto",
 			padding: 4
 		} }, db.length === 0 ? h("div", { style: {
-			...subtext,
 			textAlign: "center",
 			padding: 16
-		} }, "Loading lens database…") : filtered.length === 0 ? h("div", { style: {
-			...subtext,
+		} }, h(ui.Text, {
+			tone: "secondary",
+			children: "Loading lens database…"
+		})) : filtered.length === 0 ? h("div", { style: {
 			textAlign: "center",
 			padding: 16
-		} }, `No lenses matching "${query}"`) : groups.map((group) => h("div", {
+		} }, h(ui.Text, {
+			tone: "secondary",
+			children: `No lenses matching "${query}"`
+		})) : groups.map((group) => h("div", {
 			key: group.maker,
 			style: { marginBottom: 4 }
-		}, h("div", { style: {
-			...subtext,
-			fontWeight: 600,
-			textTransform: "uppercase",
-			letterSpacing: "0.04em",
-			padding: "2px 4px"
-		} }, group.maker), group.rows.map(({ lens: l, detail }) => h(ui.Button, {
-			key: l.id,
-			variant: "ghost",
-			size: "sm",
-			full: true,
-			onClick: () => {
-				pickLens(l.id, lensDisplayName(l));
-				props.onClose();
-			}
-		}, h("span", { style: {
-			display: "flex",
-			width: "100%",
-			textAlign: "left"
-		} }, h("span", null, l.model), detail ? h("span", { style: {
-			marginLeft: 6,
-			color: "var(--color-text-muted)"
-		} }, detail) : null)))))), h("div", { style: {
+		}, h(ui.Section, {
+			title: group.maker,
+			children: h("div", null, group.rows.map(({ lens: l, detail }) => h(ui.Button, {
+				key: l.id,
+				variant: "ghost",
+				size: "sm",
+				full: true,
+				onClick: () => {
+					pickLens(l.id, lensDisplayName(l));
+					props.onClose();
+				}
+			}, h("span", { style: {
+				display: "flex",
+				width: "100%",
+				textAlign: "left"
+			} }, h("span", null, l.model), detail ? h("span", { style: { marginLeft: 6 } }, h(ui.Text, {
+				tone: "muted",
+				children: detail
+			})) : null))))
+		})))), h("div", { style: {
 			padding: 8,
 			borderTop: "1px solid var(--color-border)",
 			display: "flex",
@@ -423808,11 +423833,6 @@ function createLensPanel(api) {
 		}, "Cancel"))));
 	}
 	function LensPanel() {
-		if (!api.ui) return h("div", { style: {
-			padding: "10px",
-			fontSize: "11px",
-			color: "var(--color-text-muted)"
-		} }, "Update Safelight to use this panel.");
 		const state = useUI((s) => s.state);
 		const detectedName = useUI((s) => s.detectedName);
 		const source = useUI((s) => s.source);
@@ -423834,23 +423854,16 @@ function createLensPanel(api) {
 		}, h("div", { style: {
 			display: "flex",
 			alignItems: "center",
-			gap: 4,
-			...subtext
-		} }, h("span", {
-			style: {
-				flex: 1,
-				overflow: "hidden",
-				textOverflow: "ellipsis",
-				whiteSpace: "nowrap"
-			},
-			title: detectedName || ""
-		}, detectedName || "No lens detected"), source ? h("span", { style: {
-			fontSize: 9,
-			padding: "1px 4px",
-			borderRadius: 3,
-			background: "var(--color-surface-2)",
-			color: "var(--color-text-muted)"
-		} }, SOURCE_LABEL[source] ?? source) : null, h(ui.Button, {
+			gap: 4
+		} }, h("div", { style: {
+			flex: 1,
+			minWidth: 0
+		} }, h(ui.Text, {
+			tone: "secondary",
+			truncate: true,
+			title: detectedName || "No matching profile found. Click Edit to choose a lens.",
+			children: detectedName || "No lens detected"
+		})), source ? h(ui.Badge, { children: SOURCE_LABEL[source] ?? source }) : null, h(ui.Button, {
 			variant: "ghost",
 			size: "sm",
 			onClick: () => setPickerOpen(true),
@@ -423858,7 +423871,7 @@ function createLensPanel(api) {
 		}, "Edit"), h(ui.Button, {
 			variant: "ghost",
 			size: "sm",
-			onClick: () => importInputRef.current && importInputRef.current.click(),
+			onClick: () => importInputRef.current?.click(),
 			title: "Import a lens profile: Adobe .lcp or Lensfun .xml"
 		}, "Import"), h("input", {
 			ref: importInputRef,
@@ -423870,27 +423883,7 @@ function createLensPanel(api) {
 				e.target.value = "";
 				if (f) importLensProfile(f);
 			}
-		})), !detectedName ? h("div", { style: {
-			fontSize: 10,
-			fontStyle: "italic",
-			color: "var(--color-text-muted)"
-		} }, "No matching profile found. Click Edit to select a lens.") : null, h(Toggle, {
-			label: "Distortion",
-			checked: state.distortionEnabled,
-			onChange: () => updateState({ distortionEnabled: !state.distortionEnabled }, "Lens Toggle")
-		}), h(Toggle, {
-			label: "Chromatic Aberration",
-			checked: state.caEnabled,
-			onChange: () => updateState({ caEnabled: !state.caEnabled }, "Lens Toggle")
-		}), h(Toggle, {
-			label: "Vignetting",
-			checked: state.vignetteEnabled,
-			onChange: () => updateState({ vignetteEnabled: !state.vignetteEnabled }, "Lens Toggle")
-		}), h(Toggle, {
-			label: "Auto Crop",
-			checked: state.autoCrop,
-			onChange: () => updateState({ autoCrop: !state.autoCrop }, "Lens Toggle")
-		}), imports.length > 0 ? h(ui.Button, {
+		})), toggle("Distortion", "distortionEnabled", state.distortionEnabled), toggle("Chromatic aberration", "caEnabled", state.caEnabled), toggle("Vignetting", "vignetteEnabled", state.vignetteEnabled), toggle("Auto crop", "autoCrop", state.autoCrop), imports.length > 0 ? h(ui.Button, {
 			variant: "ghost",
 			size: "sm",
 			full: true,
@@ -423900,32 +423893,33 @@ function createLensPanel(api) {
 			style: {
 				display: "flex",
 				alignItems: "center",
-				gap: 4,
-				...subtext
+				gap: 4
 			}
-		}, h("span", {
-			style: {
-				flex: 1,
-				overflow: "hidden",
-				textOverflow: "ellipsis",
-				whiteSpace: "nowrap"
-			},
-			title: item.label
-		}, item.label), h(ui.Button, {
+		}, h("div", { style: {
+			flex: 1,
+			minWidth: 0
+		} }, h(ui.Text, {
+			tone: "secondary",
+			truncate: true,
+			title: item.label,
+			children: item.label
+		})), h(ui.Button, {
 			variant: "ghost",
 			size: "sm",
 			disabled: busy,
 			onClick: () => void removeImport(item),
 			title: `Remove ${item.label}`
 		}, "Remove"))) : null) : null;
-		const sliderBlock = state.mode !== "off" ? h("div", {
+		const sliderBlock = state.mode !== "off" ? h(ui.Stack, {
 			key: "sliders",
-			style: {
-				display: "flex",
-				flexDirection: "column",
-				gap: 1
-			}
-		}, slider("Distortion", "distortion", state.distortion, -100, 100), state.mode === "manual" ? slider("Fringing", "chromaticAberration", state.chromaticAberration, 0, 100) : null, slider("Defringe", "defringe", state.defringe, 0, 100), state.mode === "manual" ? slider("Vignetting", "vignetting", state.vignetting, -100, 100) : null) : null;
+			gap: 2,
+			children: [
+				slider("Distortion", "distortion", state.distortion, -100, 100),
+				state.mode === "manual" ? slider("Fringing", "chromaticAberration", state.chromaticAberration, 0, 100) : null,
+				slider("Defringe", "defringe", state.defringe, 0, 100),
+				state.mode === "manual" ? slider("Vignetting", "vignetting", state.vignetting, -100, 100) : null
+			]
+		}) : null;
 		const autoCaBlock = state.mode !== "off" ? h("div", {
 			key: "autoca",
 			style: {
@@ -423945,45 +423939,44 @@ function createLensPanel(api) {
 			size: "sm",
 			onClick: clearAutoCa
 		}, "Clear") : null) : null;
-		const advancedBlock = state.mode !== "off" ? h("div", {
+		const advancedBlock = state.mode !== "off" ? h(ui.Stack, {
 			key: "adv",
-			style: {
-				display: "flex",
-				flexDirection: "column",
-				gap: 1
-			}
-		}, h(ui.Button, {
-			variant: "ghost",
-			size: "sm",
-			full: true,
-			onClick: () => setAdvancedOpen(!advancedOpen)
-		}, (advancedOpen ? "▾ " : "▸ ") + "Advanced defringe"), advancedOpen ? h("div", { style: {
-			display: "flex",
-			flexDirection: "column",
-			gap: 1
-		} }, slider("Purple hue", "defringePurpleHue", state.defringePurpleHue, 0, 360), slider("Green hue", "defringeGreenHue", state.defringeGreenHue, 0, 360), slider("Hue radius", "defringeRadius", state.defringeRadius, 1, 120)) : null) : null;
+			gap: 2,
+			children: [h(ui.Button, {
+				key: "toggle",
+				variant: "ghost",
+				size: "sm",
+				full: true,
+				onClick: () => setAdvancedOpen(!advancedOpen)
+			}, (advancedOpen ? "▾ " : "▸ ") + "Advanced defringe"), advancedOpen ? h(ui.Stack, {
+				key: "hues",
+				gap: 2,
+				children: [
+					slider("Purple hue", "defringePurpleHue", state.defringePurpleHue, 0, 360),
+					slider("Green hue", "defringeGreenHue", state.defringeGreenHue, 0, 360),
+					slider("Hue radius", "defringeRadius", state.defringeRadius, 1, 120)
+				]
+			}) : null]
+		}) : null;
 		const statusLine = status ? h("div", {
 			key: "status",
-			style: {
-				fontSize: 10,
-				color: "var(--color-text-muted)",
-				marginTop: 2
-			}
-		}, status) : null;
+			style: { marginTop: 2 }
+		}, h(ui.Text, {
+			size: "xs",
+			tone: "muted",
+			role: "status",
+			children: status
+		})) : null;
 		const body = h("div", { style: {
 			display: "flex",
 			flexDirection: "column",
 			gap: 4
 		} }, h(ModeToggle, { mode: state.mode }), profileBlock, sliderBlock, autoCaBlock, advancedBlock, statusLine, pickerOpen ? h(PickerDialog, { onClose: () => setPickerOpen(false) }) : null);
-		const Panel = api.components && api.components.Panel;
-		return Panel ? h(Panel, {
+		return h(api.components.Panel, {
 			title: "Lens Correction",
-			defaultOpen: false
-		}, body) : h("div", { style: { padding: 6 } }, h("div", { style: {
-			...subtext,
-			fontWeight: 600,
-			marginBottom: 4
-		} }, "Lens Correction"), body);
+			defaultOpen: false,
+			children: body
+		});
 	}
 	return LensPanel;
 }
@@ -424053,16 +424046,21 @@ function createLensMaskPanel(api) {
 				onCommit: () => scope.commit(`Lens ${s.label}`)
 			});
 		};
-		return h("div", { style: {
-			display: "flex",
-			flexDirection: "column",
-			gap: 1
-		} }, slider(VIGNETTING), slider(DEFRINGE), h(api.ui.Button, {
-			variant: "ghost",
-			size: "sm",
-			full: true,
-			onClick: () => setAdvancedOpen(!advancedOpen)
-		}, (advancedOpen ? "▾ " : "▸ ") + "Advanced defringe"), advancedOpen ? HUES.map(slider) : null);
+		return h(api.ui.Stack, {
+			gap: 2,
+			children: [
+				slider(VIGNETTING),
+				slider(DEFRINGE),
+				h(api.ui.Button, {
+					key: "advanced",
+					variant: "ghost",
+					size: "sm",
+					full: true,
+					onClick: () => setAdvancedOpen(!advancedOpen)
+				}, (advancedOpen ? "▾ " : "▸ ") + "Advanced defringe"),
+				advancedOpen ? HUES.map(slider) : null
+			]
+		});
 	}
 	return LensMaskPanel;
 }

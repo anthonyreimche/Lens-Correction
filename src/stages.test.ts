@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import type { ProcessingStageContribution, UniformDeclaration } from "./types/safelight";
+import type { ProcessingStageContribution, UniformDeclaration } from "./safelight";
 import { alwaysStages, caStage, defringeStage, defringeV1Stage, distortionStage, vignetteStage } from "./stages";
 import { distortionUniforms } from "./distortion";
 import { computeStageUniforms, defaultState } from "./params";
@@ -114,8 +114,12 @@ describe("display-phase stages", () => {
     },
   );
 
-  it("needs Safelight 3.2.0, the first to define SL_PROCESS_VERSION", () => {
-    expect(manifest.minAppVersion).toBe("3.2.0");
+  it("needs Safelight 3.2.9, the first with the kit's Text", () => {
+    expect(manifest.minAppVersion).toBe("3.2.9");
+  });
+
+  it("leaves vignetting out of a photo's program while no vignetting applies", () => {
+    expect(vignetteStage.dormantWhen).toEqual({ vigK1: 0, vigK2: 0, vigK3: 0, vigManual: 0 });
   });
 });
 
@@ -256,5 +260,28 @@ describe("decode order", () => {
   it("runs chromatic aberration ahead of every other decode stage", () => {
     expect(caStage.phase).toBe("decode");
     expect(caStage.priority).toBe(0);
+  });
+});
+
+// Safelight 3.2.9 runs a window-safe stage on a native crop of a zoomed view:
+// the pass places itself in the photo through sourceUv and reads its shifted
+// red and blue back in the crop's own coordinates.
+describe("chromatic aberration on a crop of the photo", () => {
+  const pass = caStage.passes![0];
+
+  it("declares itself window-safe, its reach the per-photo shift in pixels", () => {
+    expect(caStage.windowSafe).toBe(true);
+    expect(pass.reach).toEqual({ key: "caReach" });
+    expect(caStage.uniforms.find((u) => u.key === "caReach")).toMatchObject({ glslType: "float", default: 0, computed: true });
+  });
+
+  it("measures the radius from the photo's centre, not the crop's", () => {
+    expect(pass.glsl).toContain("vec2 cen = sourceUv(vUv) - 0.5;");
+    expect(pass.glsl).not.toMatch(/vec2 cen = vUv/);
+  });
+
+  it("reads the shifted channels where they sit in the crop", () => {
+    expect(pass.glsl).toContain("readPrev((uvR - uPassRect.xy) / uPassRect.zw).r");
+    expect(pass.glsl).toContain("readPrev((uvB - uPassRect.xy) / uPassRect.zw).b");
   });
 });

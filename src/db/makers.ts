@@ -70,8 +70,12 @@ export function lensMaker(lens: LensfunLens): string {
   return canonicalMaker(lens.cameras?.[0]?.maker ?? lens.maker);
 }
 
+/** The maker and the model, the maker once: most Lensfun models already start
+ *  with it ("Tamron AF 18-400mm…"). */
 export function lensDisplayName(lens: LensfunLens): string {
-  return `${lensMaker(lens)} ${lens.model}`;
+  const maker = lensMaker(lens);
+  const named = lens.model.toLowerCase().startsWith(`${maker.toLowerCase()} `);
+  return named ? lens.model : `${maker} ${lens.model}`;
 }
 
 export function compact(s: string): string {

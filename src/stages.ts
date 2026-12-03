@@ -16,7 +16,7 @@
 // the panel's state, which lives under its own bag key, so opening a photo
 // never marks it edited.
 
-import type { ProcessingStageContribution } from "./types/safelight";
+import type { ProcessingStageContribution } from "./safelight";
 import { STAGE } from "./params";
 
 // ─── Distortion + auto-crop (geometry) ──────────────────────────────────────
@@ -84,12 +84,17 @@ export const caStage: ProcessingStageContribution = {
   // and taken away with the open photo, it reached or left out every
   // thumbnail and export drawn meanwhile (SafeLight #278).
   dormantWhen: { tcaModel: 0, caManual: 0 },
+  // On a zoomed view's crop the pass places itself in the photo through
+  // sourceUv and reads as far as params.ts caReach works out for the photo.
+  windowSafe: true,
   uniforms: [
     { key: "tcaModel", glslType: "int", default: 0, computed: true },
     { key: "caManual", glslType: "float", default: 0, computed: true },
+    { key: "caReach", glslType: "float", default: 0, computed: true },
   ],
   passes: [
     {
+      reach: { key: "caReach" },
       uniforms: [
         { key: "tcaModel", glslType: "int", default: 0, computed: true },
         { key: "tcaKR", glslType: "float", default: 1, computed: true },
@@ -103,7 +108,7 @@ export const caStage: ProcessingStageContribution = {
         { key: "caAspect", glslType: "float", default: 1.5, computed: true },
       ],
       glsl: `
-        vec2 cen = vUv - 0.5;
+        vec2 cen = sourceUv(vUv) - 0.5;
         vec2 phys = vec2(cen.x * caAspect, cen.y);
         float halfDiag = 0.5 * sqrt(caAspect * caAspect + 1.0);
         float rr = length(phys) / halfDiag;
@@ -123,12 +128,12 @@ export const caStage: ProcessingStageContribution = {
           sclR += ofs;
           sclB -= ofs;
         }
-        vec2 uvR = 0.5 + cen * sclR;
-        vec2 uvB = 0.5 + cen * sclB;
+        vec2 uvR = clamp(0.5 + cen * sclR, 0.0, 1.0);
+        vec2 uvB = clamp(0.5 + cen * sclB, 0.0, 1.0);
         c = vec3(
-          readPrev(clamp(uvR, 0.0, 1.0)).r,
+          readPrev((uvR - uPassRect.xy) / uPassRect.zw).r,
           readPrev(vUv).g,
-          readPrev(clamp(uvB, 0.0, 1.0)).b
+          readPrev((uvB - uPassRect.xy) / uPassRect.zw).b
         );
       `,
     },
@@ -146,6 +151,7 @@ export const vignetteStage: ProcessingStageContribution = {
   id: STAGE.vignette,
   name: "Lens Vignetting",
   phase: "scene-linear",
+  dormantWhen: { vigK1: 0, vigK2: 0, vigK3: 0, vigManual: 0 },
   uniforms: [
     { key: "vigK1", glslType: "float", default: 0, computed: true },
     { key: "vigK2", glslType: "float", default: 0, computed: true },

@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
 import type { ResolvedProfile } from "../db/types";
-import type { SafelightAPI } from "../types/safelight";
+import type { SafelightAPI } from "../safelight";
 import { fromEmbeddedCache, resolveEmbedded, toEmbeddedCache } from "./embedded";
 
 const storage = vi.hoisted(() => ({ idbGet: vi.fn(async (_store: string, _key: string): Promise<unknown> => null) }));

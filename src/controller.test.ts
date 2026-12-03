@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import type { CatalogPhoto, CatalogStoreState, DevelopStoreState, SafelightAPI, StoreApi } from "./types/safelight";
+import type { DevelopState, SafelightAPI } from "./safelight";
+import { fakePhoto } from "./fake-photo";
 import type { LensfunLens } from "./db/types";
 import { STATE_KEY } from "./params";
 import {
@@ -10,7 +11,6 @@ import {
   pickLens,
   recompute,
   removeImport,
-  type LensUIState,
 } from "./controller";
 
 const { db, customLens } = vi.hoisted(() => {
@@ -72,7 +72,16 @@ vi.mock("./features/embedded", () => ({
     ),
 }));
 
-function store<T>(initial: T): StoreApi<T> {
+interface FakeStore<T> {
+  (): T;
+  getState(): T;
+  setState(patch: Partial<T>): void;
+  subscribe(listener: (state: T, prev: T) => void): () => void;
+}
+
+type FakeDevelop = Pick<DevelopState, "photoId" | "paramBag" | "setParam" | "setDynParam" | "setDynParams" | "commitEdit" | "sourceSize">;
+
+function store<T>(initial: T): FakeStore<T> {
   let state = initial;
   const listeners = new Set<(state: T, prev: T) => void>();
   return Object.assign(() => state, {
@@ -89,34 +98,34 @@ function store<T>(initial: T): StoreApi<T> {
   });
 }
 
-const photos: CatalogPhoto[] = [
-  { id: "g7x-1", exif: { cameraMake: "Canon", cameraModel: "Canon PowerShot G7 X", lens: "8.8-36.8 mm" } },
-  { id: "g7x-2", exif: { cameraMake: "Canon", cameraModel: "Canon PowerShot G7 X", lens: "8.8-36.8 mm" } },
-  { id: "g5x-1", exif: { cameraMake: "Canon", cameraModel: "Canon PowerShot G5 X", lens: "8.8-36.8 mm" } },
-  { id: "r5-1", exif: { cameraMake: "Canon", cameraModel: "Canon EOS R5", lens: "EF 50mm f/1.8 STM" } },
-  { id: "dng-1", exif: { cameraMake: "Canon", cameraModel: "Canon EOS R5", lens: "EF 50mm f/1.8 STM" } },
-  { id: "a7-1", exif: { cameraMake: "Sony", cameraModel: "ILCE-7M3", lens: "E 99mm F1.0 Custom", focalLength: 50 } },
+const photos = [
+  fakePhoto({ id: "g7x-1", exif: { cameraMake: "Canon", cameraModel: "Canon PowerShot G7 X", lens: "8.8-36.8 mm" } }),
+  fakePhoto({ id: "g7x-2", exif: { cameraMake: "Canon", cameraModel: "Canon PowerShot G7 X", lens: "8.8-36.8 mm" } }),
+  fakePhoto({ id: "g5x-1", exif: { cameraMake: "Canon", cameraModel: "Canon PowerShot G5 X", lens: "8.8-36.8 mm" } }),
+  fakePhoto({ id: "r5-1", exif: { cameraMake: "Canon", cameraModel: "Canon EOS R5", lens: "EF 50mm f/1.8 STM" } }),
+  fakePhoto({ id: "dng-1", exif: { cameraMake: "Canon", cameraModel: "Canon EOS R5", lens: "EF 50mm f/1.8 STM" } }),
+  fakePhoto({ id: "a7-1", exif: { cameraMake: "Sony", cameraModel: "ILCE-7M3", lens: "E 99mm F1.0 Custom", focalLength: 50 } }),
 ];
 
 let settings: Map<string, unknown>;
-let develop: StoreApi<DevelopStoreState>;
+let develop: FakeStore<FakeDevelop>;
 
 const open = async (photoId: string) => {
   develop.setState({ photoId, paramBag: {} });
   await recompute();
 };
-const appliedLensId = () => (getUIStore().getState() as LensUIState).profile?.lensId;
+const appliedLensId = () => getUIStore().getState().profile?.lensId;
 
 beforeEach(() => {
   settings = new Map();
-  develop = store<DevelopStoreState>({
+  develop = store<FakeDevelop>({
     photoId: null,
-    params: {},
     paramBag: {},
     setParam: () => {},
     setDynParam: (key, value) => develop.setState({ paramBag: { ...develop.getState().paramBag, [key]: value } }),
     setDynParams: () => {},
-    commitEdit: () => {},
+    commitEdit: async () => {},
+    sourceSize: { width: 0, height: 0, fullWidth: 0, fullHeight: 0, native: false },
   });
   const api = {
     settings: {
@@ -126,8 +135,8 @@ beforeEach(() => {
     },
     stores: {
       useDevelopStore: develop,
-      useCatalogStore: store<CatalogStoreState>({ photos }),
-      create: <T>(init: () => T) => store(init()),
+      useCatalogStore: store({ photos }),
+      create: () => <T>(init: () => T) => store(init()),
     },
     registerProcessingStage: (c: { id: string }) => void stageCalls.push(`+${c.id}`),
     unregisterProcessingStage: (id: string) => void stageCalls.push(`-${id}`),
@@ -217,13 +226,13 @@ describe("importing a Lensfun file", () => {
     await open("a7-1");
     await importLensProfile(new File(["<lensdatabase/>"], "mine.xml"));
     expect(appliedLensId()).toBe("custom99");
-    expect((getUIStore().getState() as LensUIState).status).toBe("Imported 1 lens from mine.xml.");
+    expect(getUIStore().getState().status).toBe("Imported 1 lens from mine.xml.");
   });
 
   it("lists the file among the imports", async () => {
     await open("a7-1");
     await importLensProfile(new File(["<lensdatabase/>"], "mine.xml"));
-    expect((getUIStore().getState() as LensUIState).imports).toEqual([{ kind: "xml", key: "mine.xml", label: "mine.xml (1 lens)" }]);
+    expect(getUIStore().getState().imports).toEqual([{ kind: "xml", key: "mine.xml", label: "mine.xml (1 lens)" }]);
   });
 
   it("re-resolves the open photo when the file is removed", async () => {
@@ -231,12 +240,12 @@ describe("importing a Lensfun file", () => {
     await importLensProfile(new File(["<lensdatabase/>"], "mine.xml"));
     await removeImport({ kind: "xml", key: "mine.xml", label: "mine.xml (1 lens)" });
     expect(appliedLensId()).not.toBe("custom99");
-    expect((getUIStore().getState() as LensUIState).imports).toEqual([]);
+    expect(getUIStore().getState().imports).toEqual([]);
   });
 });
 
 describe("embedded corrections setting", () => {
-  const source = () => (getUIStore().getState() as LensUIState).source;
+  const source = () => getUIStore().getState().source;
 
   it("applies a photo's embedded correction when on", async () => {
     await open("dng-1");
@@ -254,5 +263,23 @@ describe("embedded corrections setting", () => {
     settings.set("embeddedCorrections", false);
     await recompute();
     expect(appliedLensId()).toBe("ef50");
+  });
+});
+
+// A zoomed view on Safelight 3.2.9 draws the CA pass on a crop of the photo,
+// as far around it as the stage's reach; the reach is in the decoded pixels.
+describe("the CA reach", () => {
+  const reachKey = "com.safelight.lens-correction.ca.caReach";
+
+  it("is nothing until a size is known, then worked out from the decoded size when it arrives", async () => {
+    const pushed: Record<string, unknown>[] = [];
+    develop.setState({ setDynParams: (patch) => void pushed.push(patch) });
+    await open("r5-1");
+    develop.setState({ paramBag: { [STATE_KEY]: { mode: "manual", chromaticAberration: 100 } } });
+    await vi.waitFor(() => expect(pushed.at(-1)?.["com.safelight.lens-correction.ca.caManual"]).toBe(100));
+    expect(pushed.at(-1)?.[reachKey]).toBe(0);
+
+    develop.setState({ sourceSize: { width: 4096, height: 2731, fullWidth: 8192, fullHeight: 5464, native: true } });
+    await vi.waitFor(() => expect(pushed.at(-1)?.[reachKey]).toBe(Math.ceil(0.032 * 0.5 * Math.hypot(8192, 5464)) + 2));
   });
 });

@@ -1,9 +1,10 @@
 // The Masking panel's Lens Correction, rendered without React or a DOM:
-// createElement builds a plain tree and useState keeps its slots across
-// renders, so a click's state change shows on the next render.
+// createElement builds a plain tree, children given as a prop or as arguments
+// alike, and useState keeps its slots across renders, so a click's state
+// change shows on the next render.
 
 import { beforeEach, describe, expect, it } from "vitest";
-import type { DevelopStoreState, ParamScope, SafelightAPI, StoreApi } from "../types/safelight";
+import type { DevelopState, ParamScope, SafelightAPI } from "../safelight";
 import { createLensMaskPanel } from "./mask-panel";
 
 interface Element {
@@ -24,11 +25,21 @@ interface SliderProps {
 const Slider = () => null;
 const Button = () => null;
 const SegmentedControl = () => null;
+const Stack = () => null;
 
 const VIG = "com.safelight.lens-correction.vignette";
 const DF = "com.safelight.lens-correction.defringe";
 
-function store<T>(initial: T): StoreApi<T> {
+interface FakeStore<T> {
+  (): T;
+  getState(): T;
+  setState(patch: Partial<T> | ((s: T) => Partial<T>)): void;
+  subscribe(): () => void;
+}
+
+type FakeDevelop = Pick<DevelopState, "photoId" | "paramBag" | "setParam" | "setDynParam" | "setDynParams" | "commitEdit">;
+
+function store<T>(initial: T): FakeStore<T> {
   let state = initial;
   return Object.assign(() => state, {
     getState: () => state,
@@ -55,14 +66,13 @@ function textOf(node: unknown): string {
 /** The mask panel over a photo bag and a mask holding `maskBag`. */
 function rig(maskBag: Record<string, unknown> = {}, photoBag: Record<string, unknown> = {}) {
   const commits: string[] = [];
-  const develop = store<DevelopStoreState>({
+  const develop: FakeStore<FakeDevelop> = store<FakeDevelop>({
     photoId: "p1",
-    params: {},
     paramBag: photoBag,
     setParam: () => {},
     setDynParam: () => {},
     setDynParams: (patch) => develop.setState((s) => ({ paramBag: { ...s.paramBag, ...patch } })),
-    commitEdit: (label) => void commits.push(label ?? ""),
+    commitEdit: async (label) => void commits.push(label),
   });
   const mask = store({ bag: maskBag });
   const scope: ParamScope = {
@@ -78,7 +88,7 @@ function rig(maskBag: Record<string, unknown> = {}, photoBag: Record<string, unk
     createElement: (type: unknown, props: Record<string, unknown> | null, ...children: unknown[]): Element => ({
       type,
       props: props ?? {},
-      children,
+      children: children.length > 0 ? children : props?.children !== undefined ? [props.children] : [],
     }),
     useState: <T>(init: T | (() => T)) => {
       const at = cursor++;
@@ -89,14 +99,14 @@ function rig(maskBag: Record<string, unknown> = {}, photoBag: Record<string, unk
   const api = {
     react,
     components: { Slider },
-    ui: { Button, SegmentedControl },
+    ui: { Button, SegmentedControl, Stack },
     stores: { useDevelopStore: develop },
     develop: { useParamScope: () => scope },
   } as unknown as SafelightAPI;
   const Panel = createLensMaskPanel(api);
   const render = () => {
     cursor = 0;
-    return Panel() as Element;
+    return Panel() as unknown as Element;
   };
   const sliders = () => findAll(render(), (e) => e.type === Slider).map((e) => e.props as unknown as SliderProps);
   const slider = (label: string) => sliders().find((s) => s.label === label)!;
@@ -118,7 +128,7 @@ describe("Lens Correction in a mask", () => {
     const tree = r.render();
     expect(r.sliders().map((s) => s.label)).toEqual(["Vignetting", "Defringe"]);
     expect(findAll(tree, (e) => e.type === SegmentedControl)).toEqual([]);
-    expect(textOf(tree)).not.toMatch(/Distortion|Fringing|Auto CA|Auto Crop|Profile|LCP/);
+    expect(textOf(tree)).not.toMatch(/Distortion|Fringing|Auto CA|Auto crop|Profile|LCP/i);
   });
 
   it("writes a slider to the mask, leaves the photo's values alone, and commits once", () => {
@@ -137,6 +147,12 @@ describe("Lens Correction in a mask", () => {
     expect(r.sliders().map((s) => s.label)).toEqual(["Vignetting", "Defringe", "Purple hue", "Green hue", "Hue radius"]);
     r.slider("Purple hue").onChange(280);
     expect(r.mask.getState().bag[`${DF}.dfPurpleHue`]).toBe(280);
+  });
+
+  it("groups its sliders in the kit's stack, two pixels apart, as the dock does", () => {
+    const tree = r.render();
+    expect(tree.type).toBe(Stack);
+    expect(tree.props.gap).toBe(2);
   });
 
   it("starts an untouched mask at no change, with the dock's hue radius", () => {

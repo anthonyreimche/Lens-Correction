@@ -3,7 +3,7 @@
 // controller), settings, and the import/parse hooks for embedded RAW
 // corrections and Adobe LCP profiles.
 
-import type { SafelightAPI } from "./types/safelight";
+import type { SafelightAPI } from "./safelight";
 import { EXT_ID } from "./params";
 import { initController, disposeController, recompute, lcpImportedElsewhere } from "./controller";
 import { createLensPanel } from "./ui/panel";

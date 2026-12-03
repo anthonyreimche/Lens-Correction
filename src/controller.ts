@@ -4,7 +4,8 @@
 // coefficients into the GPU stages via the param bag, and expose a small store
 // the panel renders from. Mirrors core's resolveLensForPhoto + renderer binding.
 
-import type { SafelightAPI, ExifData, CatalogPhoto } from "./types/safelight";
+import type { StoreApi, UseBoundStore } from "zustand";
+import type { SafelightAPI, ExifData, CatalogPhoto, DevelopState } from "./safelight";
 import type { ResolvedProfile } from "./db/types";
 import {
   loadLensDb,
@@ -53,9 +54,7 @@ export interface ImportedItem {
 }
 
 let api: SafelightAPI;
-// zustand store hook created from api.stores.create — the panel calls it.
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-let uiStore: any = null;
+let uiStore: UseBoundStore<StoreApi<LensUIState>>;
 let unsubDevelop: (() => void) | null = null;
 let resolveSeq = 0;
 
@@ -71,27 +70,28 @@ export function getUIStore() {
 export function initController(a: SafelightAPI): void {
   api = a;
   const autoApply = api.settings.get("autoApply", true);
-  uiStore = api.stores.create(
-    (): LensUIState => ({
-      profile: null,
-      detectedName: null,
-      source: null,
-      state: defaultState(autoApply),
-      photoId: null,
-      status: null,
-      busy: false,
-      imports: [],
-    }),
-  );
+  uiStore = api.stores.create<LensUIState>()(() => ({
+    profile: null,
+    detectedName: null,
+    source: null,
+    state: defaultState(autoApply),
+    photoId: null,
+    status: null,
+    busy: false,
+    imports: [],
+  }));
 
   for (const s of alwaysStages) api.registerProcessingStage(s);
 
   // The stage values are computed, so they follow the photo and the panel's
   // state: an undo, a paste or a preset changes that state without the panel.
   unsubDevelop = api.stores.useDevelopStore.subscribe((s, prev) => {
-    if (s.photoId !== prev.photoId || s.paramBag?.[STATE_KEY] !== prev.paramBag?.[STATE_KEY]) void recompute();
+    const sizeChanged =
+      s.sourceSize?.native !== prev.sourceSize?.native ||
+      s.sourceSize?.fullWidth !== prev.sourceSize?.fullWidth ||
+      s.sourceSize?.fullHeight !== prev.sourceSize?.fullHeight;
+    if (s.photoId !== prev.photoId || s.paramBag?.[STATE_KEY] !== prev.paramBag?.[STATE_KEY] || sizeChanged) void recompute();
   });
-  // Warm the DB and resolve the currently-open photo.
   void loadLensDb().then(() => recompute());
   void recompute();
   void refreshImports();
@@ -139,6 +139,16 @@ function photoAspect(photo: CatalogPhoto | null): number {
   const W = swap ? h : w;
   const H = swap ? w : h;
   return H > 0 ? W / H : 1.5;
+}
+
+/** The open photo's decoded pixels, which the CA reach is counted in: Develop's
+ *  own once it has decoded the photo, otherwise the catalogue's size. */
+function decodedSize(dev: DevelopState, photo: CatalogPhoto | null): { width: number; height: number } | undefined {
+  const source = dev.sourceSize;
+  if (source?.native && source.fullWidth > 0 && source.fullHeight > 0) return { width: source.fullWidth, height: source.fullHeight };
+  const w = photo?.width ?? 0;
+  const h = photo?.height ?? 0;
+  return w > 0 && h > 0 ? { width: w, height: h } : undefined;
 }
 
 // ─── Resolution ──────────────────────────────────────────────────────────────
@@ -207,7 +217,6 @@ export async function recompute(): Promise<void> {
   const exif: ExifData = photo?.exif ?? {};
   const aspect = photoAspect(photo);
 
-  // Resolve (cached by the inputs that affect resolution).
   const key = `${photoId}|${aspect}|${state.mode}|${state.pref}|${state.lensId}|${embeddedEnabled()}`;
   let profile: ResolvedProfile | null;
   if (key === cacheKey) {
@@ -220,11 +229,9 @@ export async function recompute(): Promise<void> {
     cacheProfile = profile;
   }
 
-  // Push stage uniforms.
-  const uniforms = computeStageUniforms(state, profile, aspect);
+  const uniforms = computeStageUniforms(state, profile, aspect, decodedSize(api.stores.useDevelopStore.getState(), photo));
   api.stores.useDevelopStore.getState().setDynParams(uniforms);
 
-  // Detected-lens name for the panel (independent of mode).
   const db = getCachedLensDb();
   let detectedName = profile?.lensName ?? null;
   if (!detectedName && db) {

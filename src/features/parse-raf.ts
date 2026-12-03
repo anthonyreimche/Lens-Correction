@@ -15,7 +15,7 @@
 // poly3 stage models rather than routed through the Adobe model, which would
 // drop terms.
 
-import type { ExifData } from "../types/safelight";
+import type { ExifData } from "../safelight";
 import type {
   ResolvedDistortion,
   ResolvedProfile,

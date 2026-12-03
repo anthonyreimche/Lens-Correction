@@ -2,7 +2,7 @@
 // Match the best Lensfun lens for a photo's EXIF, then interpolate calibration
 // for the shot's focal/aperture/distance.
 
-import type { ExifData } from "../types/safelight";
+import type { ExifData } from "../safelight";
 import type { LensfunLens, ResolvedProfile } from "./types";
 import { resolveProfile } from "./interpolate";
 import { huginRadiusScale } from "./radius-scale";
