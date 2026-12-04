@@ -241,6 +241,18 @@ describe("masks", () => {
   });
 });
 
+// A lens darkens light by where it lands on the sensor. With distortion
+// corrected, an output corner shows light from well inside the sensor's corner
+// (DSC01318, RX100 VII at 9 mm: radius 0.88), so measuring there by the output
+// position gave it the corner's gain of 15, clamped to 4, and the corners near
+// white. Lensfun corrects vignetting before it undistorts, for the same reason.
+describe("vignetting on a corrected frame", () => {
+  it("measures the radius where the pixel sits on the sensor, after the geometry warp", () => {
+    expect(vignetteStage.glsl).toContain("vec2 cen = srcUv - 0.5;");
+    expect(vignetteStage.glsl).not.toContain("sensorUv");
+  });
+});
+
 // SafeLight #278: the CA stage came and went with the open photo's profile, so
 // thumbnails and exports of other photos drawn meanwhile gained or lost their
 // correction. It is registered for good and rests by each photo's own values.

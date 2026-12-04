@@ -423146,7 +423146,7 @@ const vignetteStage = {
 		}
 	],
 	glsl: `
-    vec2 cen = sensorUv - 0.5;
+    vec2 cen = srcUv - 0.5;
     vec2 phys = vec2(cen.x * uImageAspect, cen.y);
     float halfDiag = 0.5 * sqrt(uImageAspect * uImageAspect + 1.0);
     float rr = length(phys) / halfDiag;

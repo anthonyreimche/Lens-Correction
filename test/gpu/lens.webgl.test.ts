@@ -239,6 +239,58 @@ describe("Lens Correction distortion", () => {
   });
 });
 
+// A flat scene, so only the vignetting changes a pixel: its gain must be the
+// one at the sensor radius the pixel was read from, which a barrel-correcting
+// warp pulls in from the output's radius. The coefficients are the RX100 VI
+// family's at 9 mm f/4.5, whose gain climbs to 15 at the corner.
+describe("Lens Correction vignetting with distortion corrected", () => {
+  const LEVEL = 0.2;
+  const FLAT = floatImage(W, H, () => [LEVEL, LEVEL, LEVEL]);
+  const warp: DistortionUniforms = { distModel: 2, distKA: -0.12, distKB: 0, distKC: 0, distRScale: 1, distManual: 0 };
+  const k = [-0.9104614, 3.7162385, -3.7398559];
+
+  const gainAt = (r: number) => {
+    const v = 1 + k[0] * r ** 2 + k[1] * r ** 4 + k[2] * r ** 6;
+    return Math.min(Math.max(1 / Math.max(v, 0.01), 0), 4);
+  };
+
+  it("corrects each pixel by the falloff where it sat on the sensor", () => {
+    const photo = {
+      ...Object.fromEntries(Object.entries(warp).map(([key, v]) => [`${STAGE.distortion}.${key}`, v])),
+      [`${STAGE.vignette}.vigK1`]: k[0],
+      [`${STAGE.vignette}.vigK2`]: k[1],
+      [`${STAGE.vignette}.vigK3`]: k[2],
+    };
+    const stages = [...builtinStages(), ...(alwaysStages as ProcessingStageContribution[])];
+    const frame = withRenderer({ stages, pipeline: OPEN_PROBE }, (r) => {
+      r.setImage(FLAT);
+      r.setContributedParams(photo);
+      r.setParams(identityParams({ processVersion: 2 }));
+      return r.captureFloatFrame();
+    });
+    if (!frame) throw new Error("captureFloatFrame returned null");
+    let max = 0;
+    let worst = "";
+    let cornerGain = 0;
+    for (let p = 0; p < W * H; p++) {
+      const cx = ((p % W) + 0.5) / W - 0.5;
+      const cy = (Math.floor(p / W) + 0.5) / H - 0.5;
+      const rr = shaderRadius(cx, cy, W / H);
+      const want = LEVEL * gainAt(rr * distortionScale(warp, rr));
+      const got = frame.data[p * 4 + 1];
+      if (p === 0) cornerGain = got / LEVEL;
+      const e = Math.abs(got - want) / want;
+      if (e > max) {
+        max = e;
+        worst = `x=${p % W} y=${Math.floor(p / W)} r=${rr.toFixed(3)} want=${want.toFixed(4)} gpu=${got.toFixed(4)}`;
+      }
+    }
+    console.log(`[lc-gpu] vignetting under a warp: corner gain ${cornerGain.toFixed(3)}; max relative error ${max.toExponential(2)}; worst ${worst}`);
+    expect(cornerGain).toBeLessThan(2);
+    expect(max).toBeLessThan(1e-3);
+  });
+});
+
 describe("Lens Correction in a mask", () => {
   it("runs the mask's manual vignetting on top of the photo's profile vignetting, inside the mask only", () => {
     const photo = { [`${STAGE.vignette}.vigK1`]: -0.25, [`${STAGE.vignette}.vigManual`]: 0 };

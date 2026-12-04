@@ -6,7 +6,7 @@
 //   decode        → vec3 lin     (scene-linear color; CA replaces it via a prepass)
 //   scene-linear  → vec3 lin
 //   effects       → vec3 c       (display-encoded color)
-// uImageAspect, sensorUv, srcUv, vUv and luma() are provided by the host shader.
+// uImageAspect, srcUv, vUv and luma() are provided by the host shader.
 //
 // IMPORTANT: the host compiler rewrites a stage's uniform `key`s by naive string
 // replaceAll over the GLSL, so every uniform key here is distinctive and is
@@ -146,6 +146,10 @@ export const caStage: ProcessingStageContribution = {
 };
 
 // ─── Vignetting (scene-linear) ──────────────────────────────────────────────
+// The falloff happened where the light landed on the sensor, so the radius is
+// taken from srcUv after the geometry warp, as Lensfun corrects vignetting
+// before it undistorts. Measured on the corrected frame instead, a corner that
+// shows light from inside the sensor got the sensor corner's far larger gain.
 
 export const vignetteStage: ProcessingStageContribution = {
   id: STAGE.vignette,
@@ -159,7 +163,7 @@ export const vignetteStage: ProcessingStageContribution = {
     { key: "vigManual", glslType: "float", default: 0, computed: true },
   ],
   glsl: `
-    vec2 cen = sensorUv - 0.5;
+    vec2 cen = srcUv - 0.5;
     vec2 phys = vec2(cen.x * uImageAspect, cen.y);
     float halfDiag = 0.5 * sqrt(uImageAspect * uImageAspect + 1.0);
     float rr = length(phys) / halfDiag;
