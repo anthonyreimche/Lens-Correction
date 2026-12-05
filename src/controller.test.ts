@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import type { DevelopState, SafelightAPI } from "./safelight";
+import type { ComputeUniformsInput, DevelopState, ProcessingStageContribution, SafelightAPI } from "./safelight";
 import { fakePhoto } from "./fake-photo";
 import type { LensfunLens } from "./db/types";
 import { STATE_KEY } from "./params";
@@ -63,14 +63,17 @@ vi.mock("./db/loader", () => ({
   },
 }));
 
-vi.mock("./features/embedded", () => ({
-  resolveEmbedded: (_api: unknown, photoId: string) =>
+const { resolveEmbedded } = vi.hoisted(() => ({
+  resolveEmbedded: vi.fn((_api: unknown, photoId: string) =>
     Promise.resolve(
       photoId === "dng-1"
         ? { lensId: "embedded", lensName: "Embedded", source: "embedded", distortion: null, tca: null, vignetting: null }
         : null,
     ),
+  ),
 }));
+
+vi.mock("./features/embedded", () => ({ resolveEmbedded }));
 
 interface FakeStore<T> {
   (): T;
@@ -138,16 +141,21 @@ beforeEach(() => {
       useCatalogStore: store({ photos }),
       create: () => <T>(init: () => T) => store(init()),
     },
-    registerProcessingStage: (c: { id: string }) => void stageCalls.push(`+${c.id}`),
+    registerProcessingStage: (c: ProcessingStageContribution) => {
+      stageCalls.push(`+${c.id}`);
+      stages.set(c.id, c);
+    },
     unregisterProcessingStage: (id: string) => void stageCalls.push(`-${id}`),
   };
   stageCalls.length = 0;
+  stages.clear();
   initController(api as unknown as SafelightAPI);
 });
 
 afterEach(() => disposeController());
 
 const stageCalls: string[] = [];
+const stages = new Map<string, ProcessingStageContribution>();
 
 // SafeLight #278: other photos' thumbnails and exports drawn while a photo is
 // open keep their own correction, whatever the open photo's lens wants.
@@ -281,5 +289,80 @@ describe("the CA reach", () => {
 
     develop.setState({ sourceSize: { width: 4096, height: 2731, fullWidth: 8192, fullHeight: 5464, native: true } });
     await vi.waitFor(() => expect(pushed.at(-1)?.[reachKey]).toBe(Math.ceil(0.032 * 0.5 * Math.hypot(8192, 5464)) + 2));
+  });
+});
+
+// Safelight 3.2.10: an export of a photo that isn't open in Develop draws what
+// each stage's computeUniforms works out, since such a photo holds only what
+// was stored when it was last open, and one never opened holds none.
+describe("values for an export of a photo that isn't open", () => {
+  const SIZE = { width: 8192, height: 5464 };
+  const input = (photoId: string, paramBag: Record<string, unknown> = {}): ComputeUniformsInput => ({
+    photo: photos.find((p) => p.id === photoId)!,
+    paramBag,
+    sourceSize: SIZE,
+    readSourceSample: async () => null,
+  });
+
+  /** Every stage's values for `photo`, under their qualified keys, as the open photo's bag holds them. */
+  async function exported(photo: ComputeUniformsInput): Promise<Record<string, unknown>> {
+    const out: Record<string, unknown> = {};
+    for (const [id, stage] of stages) {
+      const values = await stage.computeUniforms?.(photo);
+      for (const [key, value] of Object.entries(values ?? {})) out[`${id}.${key}`] = value;
+    }
+    return out;
+  }
+
+  /** What the open photo's bag gets once Develop has decoded it at SIZE. */
+  async function openValues(photoId: string, paramBag: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
+    const pushed: Record<string, unknown>[] = [];
+    develop.setState({
+      setDynParams: (patch) => void pushed.push(patch),
+      sourceSize: { width: 4096, height: 2732, fullWidth: SIZE.width, fullHeight: SIZE.height, native: true },
+    });
+    develop.setState({ photoId, paramBag });
+    await recompute();
+    return pushed.at(-1) ?? {};
+  }
+
+  it("matches what the photo draws open in Develop, for a photo never opened", async () => {
+    const values = await exported(input("r5-1"));
+    expect(values["com.safelight.lens-correction.distortion.distModel"]).not.toBe(0);
+    expect(values).toEqual(await openValues("r5-1"));
+  });
+
+  it("works from another photo than the one open", async () => {
+    await open("g7x-1");
+    const values = await exported(input("r5-1"));
+    expect(values).toEqual(await openValues("r5-1"));
+  });
+
+  it("follows the photo's own stored settings", async () => {
+    const bag = { [STATE_KEY]: { mode: "off" } };
+    const values = await exported(input("r5-1", bag));
+    expect(values["com.safelight.lens-correction.distortion.distModel"]).toBe(0);
+    expect(values).toEqual(await openValues("r5-1", bag));
+  });
+
+  it("gives each stage only its own computed uniforms, by their keys", async () => {
+    for (const [id, stage] of stages) {
+      const declared = new Set([...stage.uniforms, ...(stage.passes ?? []).flatMap((p) => p.uniforms ?? [])].filter((u) => u.computed).map((u) => u.key));
+      const values = (await stage.computeUniforms?.(input("r5-1"))) ?? {};
+      for (const key of Object.keys(values)) expect(declared, `${id} returned ${key}`).toContain(key);
+    }
+  });
+
+  it("gives computeUniforms only to stages with computed uniforms to fill, which core would warn about", () => {
+    for (const [id, stage] of stages) {
+      const declared = [...stage.uniforms, ...(stage.passes ?? []).flatMap((p) => p.uniforms ?? [])].some((u) => u.computed);
+      expect(stage.computeUniforms !== undefined, id).toBe(declared);
+    }
+  });
+
+  it("works the lens out once for a photo, however many stages ask", async () => {
+    resolveEmbedded.mockClear();
+    await exported(input("dng-1"));
+    expect(resolveEmbedded).toHaveBeenCalledTimes(1);
   });
 });

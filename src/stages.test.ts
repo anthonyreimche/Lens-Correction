@@ -114,8 +114,8 @@ describe("display-phase stages", () => {
     },
   );
 
-  it("needs Safelight 3.2.9, the first with the kit's Text", () => {
-    expect(manifest.minAppVersion).toBe("3.2.9");
+  it("needs Safelight 3.2.10, the first with computeUniforms for exports", () => {
+    expect(manifest.minAppVersion).toBe("3.2.10");
   });
 
   it("leaves vignetting out of a photo's program while no vignetting applies", () => {

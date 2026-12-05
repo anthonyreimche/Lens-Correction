@@ -423300,7 +423300,10 @@ function initController(a) {
 		busy: false,
 		imports: []
 	}));
-	for (const s of alwaysStages) api.registerProcessingStage(s);
+	for (const s of alwaysStages) api.registerProcessingStage(fillsComputed(s) ? {
+		...s,
+		computeUniforms: computeUniformsOf(s.id)
+	} : s);
 	unsubDevelop = api.stores.useDevelopStore.subscribe((s, prev) => {
 		const sizeChanged = s.sourceSize?.native !== prev.sourceSize?.native || s.sourceSize?.fullWidth !== prev.sourceSize?.fullWidth || s.sourceSize?.fullHeight !== prev.sourceSize?.fullHeight;
 		if (s.photoId !== prev.photoId || s.paramBag?.[STATE_KEY] !== prev.paramBag?.[STATE_KEY] || sizeChanged) recompute();
@@ -423620,6 +423623,32 @@ function lcpImportedElsewhere() {
 	cacheKey = "";
 	recompute();
 	refreshImports();
+}
+const forExport = /* @__PURE__ */ new WeakMap();
+/** Every stage's values for a photo an export draws while it isn't open in
+*  Develop, worked out as recompute does for the open one, once per photo:
+*  core hands every stage the same input for a photo. */
+function exportValues(input) {
+	let values = forExport.get(input);
+	if (!values) {
+		values = (async () => {
+			const state = normalizeState(input.paramBag[STATE_KEY], api.settings.get("autoApply", true));
+			const aspect = photoAspect$1(input.photo);
+			return computeStageUniforms(state, await resolveProfile(state, input.photo, aspect), aspect, input.sourceSize);
+		})();
+		forExport.set(input, values);
+	}
+	return values;
+}
+/** Whether the stage has computed uniforms for computeUniforms to fill. */
+const fillsComputed = (stage) => [...stage.uniforms, ...(stage.passes ?? []).flatMap((pass) => pass.uniforms ?? [])].some((u) => u.computed);
+/** A stage's computeUniforms: its share of exportValues, by uniform key. */
+function computeUniformsOf(stageId) {
+	const prefix = `${stageId}.`;
+	return async (input) => {
+		const all = await exportValues(input);
+		return Object.fromEntries(Object.entries(all).filter(([key]) => key.startsWith(prefix)).map(([key, value]) => [key.slice(prefix.length), value]));
+	};
 }
 
 //#endregion

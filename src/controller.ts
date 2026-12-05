@@ -5,7 +5,7 @@
 // the panel renders from. Mirrors core's resolveLensForPhoto + renderer binding.
 
 import type { StoreApi, UseBoundStore } from "zustand";
-import type { SafelightAPI, ExifData, CatalogPhoto, DevelopState } from "./safelight";
+import type { SafelightAPI, ExifData, CatalogPhoto, ComputeUniformsInput, DevelopState, ProcessingStageContribution } from "./safelight";
 import type { ResolvedProfile } from "./db/types";
 import {
   loadLensDb,
@@ -81,7 +81,7 @@ export function initController(a: SafelightAPI): void {
     imports: [],
   }));
 
-  for (const s of alwaysStages) api.registerProcessingStage(s);
+  for (const s of alwaysStages) api.registerProcessingStage(fillsComputed(s) ? { ...s, computeUniforms: computeUniformsOf(s.id) } : s);
 
   // The stage values are computed, so they follow the photo and the panel's
   // state: an undo, a paste or a preset changes that state without the panel.
@@ -391,4 +391,42 @@ export function lcpImportedElsewhere(): void {
   cacheKey = "";
   void recompute();
   void refreshImports();
+}
+
+// ─── Values for a photo an export draws (computeUniforms) ───────────────────
+
+const forExport = new WeakMap<ComputeUniformsInput, Promise<Record<string, number>>>();
+
+/** Every stage's values for a photo an export draws while it isn't open in
+ *  Develop, worked out as recompute does for the open one, once per photo:
+ *  core hands every stage the same input for a photo. */
+function exportValues(input: ComputeUniformsInput): Promise<Record<string, number>> {
+  let values = forExport.get(input);
+  if (!values) {
+    values = (async () => {
+      const state = normalizeState(input.paramBag[STATE_KEY], api.settings.get("autoApply", true));
+      const aspect = photoAspect(input.photo);
+      const profile = await resolveProfile(state, input.photo, aspect);
+      return computeStageUniforms(state, profile, aspect, input.sourceSize);
+    })();
+    forExport.set(input, values);
+  }
+  return values;
+}
+
+/** Whether the stage has computed uniforms for computeUniforms to fill. */
+const fillsComputed = (stage: ProcessingStageContribution): boolean =>
+  [...stage.uniforms, ...(stage.passes ?? []).flatMap((pass) => pass.uniforms ?? [])].some((u) => u.computed);
+
+/** A stage's computeUniforms: its share of exportValues, by uniform key. */
+function computeUniformsOf(stageId: string) {
+  const prefix = `${stageId}.`;
+  return async (input: ComputeUniformsInput): Promise<Record<string, number>> => {
+    const all = await exportValues(input);
+    return Object.fromEntries(
+      Object.entries(all)
+        .filter(([key]) => key.startsWith(prefix))
+        .map(([key, value]) => [key.slice(prefix.length), value]),
+    );
+  };
 }
