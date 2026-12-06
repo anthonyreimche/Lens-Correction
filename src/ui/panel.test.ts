@@ -161,20 +161,46 @@ describe("Lens Correction panel", () => {
     expect(badges.map(textOf)).toEqual(["Adobe LCP"]);
   });
 
-  // Labels in sentence case, as core's toggles ("Constrain to image"), and a
-  // history step named as the sliders' are, saying whether it went on or off.
-  it("switches each correction with the kit's toggle, as one history step", () => {
-    const toggles = findAll(rig().render(), (e) => e.type === Toggle);
-    expect(toggles.map((t) => t.props.label)).toEqual(["Distortion", "Chromatic aberration", "Vignetting", "Auto crop"]);
-    for (const t of toggles) (t.props.onChange as (v: boolean) => void)(false);
-    (toggles[0].props.onChange as (v: boolean) => void)(true);
+  // Each correction's section carries its own switch in the header; a history
+  // step is named as the sliders' are, saying whether it went on or off.
+  it("switches each correction from its section's header, as one history step", () => {
+    const sections = findAll(rig().render(), (e) => e.type === Section);
+    expect(sections.map((s) => s.props.title)).toEqual(["Distortion", "Chromatic aberration", "Vignetting"]);
+    expect(sections.map((s) => s.props.enabled)).toEqual([true, true, true]);
+    for (const s of sections) (s.props.onEnabledChange as (v: boolean) => void)(false);
+    (sections[0].props.onEnabledChange as (v: boolean) => void)(true);
     expect(controller.updates).toEqual([
       { patch: { distortionEnabled: false }, label: "Lens Distortion off" },
       { patch: { caEnabled: false }, label: "Lens Chromatic aberration off" },
       { patch: { vignetteEnabled: false }, label: "Lens Vignetting off" },
-      { patch: { autoCrop: false }, label: "Lens Auto crop off" },
       { patch: { distortionEnabled: true }, label: "Lens Distortion on" },
     ]);
+  });
+
+  it("hands each section the state of its own correction", () => {
+    controller.ui = uiState({ state: { ...defaultState(true), distortionEnabled: false, vignetteEnabled: false } });
+    const sections = findAll(rig().render(), (e) => e.type === Section);
+    expect(sections.map((s) => s.props.enabled)).toEqual([false, true, false]);
+  });
+
+  it("keeps Auto crop inside the Distortion section, the one switch that governs it", () => {
+    const sections = findAll(rig().render(), (e) => e.type === Section);
+    const inside = (s: Element) => findAll(s, (e) => e.type === Toggle).map((t) => t.props.label);
+    expect(inside(sections[0])).toEqual(["Auto crop"]);
+    expect(inside(sections[1])).toEqual([]);
+    expect(inside(sections[2])).toEqual([]);
+    const crop = findAll(sections[0], (e) => e.type === Toggle)[0];
+    (crop.props.onChange as (v: boolean) => void)(false);
+    expect(controller.updates).toEqual([{ patch: { autoCrop: false }, label: "Lens Auto crop off" }]);
+  });
+
+  it("shows no per-correction switches outside profile mode, where the profile's corrections don't apply", () => {
+    for (const mode of ["manual", "off"] as const) {
+      controller.ui = uiState({ state: { ...defaultState(true), mode } });
+      const tree = rig().render();
+      expect(findAll(tree, (e) => e.type === Section)).toEqual([]);
+      expect(findAll(tree, (e) => e.type === Toggle)).toEqual([]);
+    }
   });
 
   it("groups its sliders in the kit's stack, two pixels apart", () => {

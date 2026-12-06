@@ -423756,11 +423756,20 @@ function createLensPanel(api) {
 			onCommit: () => commit(`Lens ${label}`)
 		});
 	}
-	function toggle(label, key, checked) {
+	function correction(title, key, enabled, body = null) {
+		return h(ui.Section, {
+			key,
+			title,
+			enabled,
+			onEnabledChange: (v) => updateState({ [key]: v }, `Lens ${title} ${v ? "on" : "off"}`),
+			children: body
+		});
+	}
+	function autoCropToggle(checked) {
 		return h(ui.Toggle, {
-			label,
+			label: "Auto crop",
 			checked,
-			onChange: (v) => updateState({ [key]: v }, `Lens ${label} ${v ? "on" : "off"}`)
+			onChange: (v) => updateState({ autoCrop: v }, `Lens Auto crop ${v ? "on" : "off"}`)
 		});
 	}
 	function PickerDialog(props) {
@@ -423912,7 +423921,7 @@ function createLensPanel(api) {
 				e.target.value = "";
 				if (f) importLensProfile(f);
 			}
-		})), toggle("Distortion", "distortionEnabled", state.distortionEnabled), toggle("Chromatic aberration", "caEnabled", state.caEnabled), toggle("Vignetting", "vignetteEnabled", state.vignetteEnabled), toggle("Auto crop", "autoCrop", state.autoCrop), imports.length > 0 ? h(ui.Button, {
+		})), correction("Distortion", "distortionEnabled", state.distortionEnabled, autoCropToggle(state.autoCrop)), correction("Chromatic aberration", "caEnabled", state.caEnabled), correction("Vignetting", "vignetteEnabled", state.vignetteEnabled), imports.length > 0 ? h(ui.Button, {
 			variant: "ghost",
 			size: "sm",
 			full: true,

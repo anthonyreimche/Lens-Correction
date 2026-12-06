@@ -2,7 +2,7 @@
 // The develop panel and manual lens picker, built with api.react's createElement
 // (runtime bundles can't use JSX or Tailwind) from api.ui and api.components.
 
-import type { ChangeEvent, MouseEvent } from "react";
+import type { ChangeEvent, MouseEvent, ReactNode } from "react";
 import type { SafelightAPI } from "../safelight";
 import type { LensState, LensMode } from "../params";
 import type { LensfunLens } from "../db/types";
@@ -69,11 +69,24 @@ export function createLensPanel(api: SafelightAPI) {
     });
   }
 
-  function toggle(label: string, key: "distortionEnabled" | "caEnabled" | "vignetteEnabled" | "autoCrop", checked: boolean) {
+  function correction(title: string, key: "distortionEnabled" | "caEnabled" | "vignetteEnabled", enabled: boolean, body: ReactNode = null) {
+    return h(
+      ui.Section,
+      {
+        key,
+        title,
+        enabled,
+        onEnabledChange: (v: boolean) => updateState({ [key]: v }, `Lens ${title} ${v ? "on" : "off"}`),
+        children: body,
+      },
+    );
+  }
+
+  function autoCropToggle(checked: boolean) {
     return h(ui.Toggle, {
-      label,
+      label: "Auto crop",
       checked,
-      onChange: (v: boolean) => updateState({ [key]: v }, `Lens ${label} ${v ? "on" : "off"}`),
+      onChange: (v: boolean) => updateState({ autoCrop: v }, `Lens Auto crop ${v ? "on" : "off"}`),
     });
   }
 
@@ -254,10 +267,9 @@ export function createLensPanel(api: SafelightAPI) {
                 },
               }),
             ),
-            toggle("Distortion", "distortionEnabled", state.distortionEnabled),
-            toggle("Chromatic aberration", "caEnabled", state.caEnabled),
-            toggle("Vignetting", "vignetteEnabled", state.vignetteEnabled),
-            toggle("Auto crop", "autoCrop", state.autoCrop),
+            correction("Distortion", "distortionEnabled", state.distortionEnabled, autoCropToggle(state.autoCrop)),
+            correction("Chromatic aberration", "caEnabled", state.caEnabled),
+            correction("Vignetting", "vignetteEnabled", state.vignetteEnabled),
             imports.length > 0
               ? h(
                   ui.Button,
