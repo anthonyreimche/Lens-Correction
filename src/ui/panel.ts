@@ -4,6 +4,8 @@
 
 import type { ChangeEvent, MouseEvent, ReactNode } from "react";
 import type { SafelightAPI } from "../safelight";
+
+type Translate = ReturnType<SafelightAPI["i18n"]["useT"]>;
 import type { LensState, LensMode } from "../params";
 import type { LensfunLens } from "../db/types";
 import {
@@ -42,15 +44,17 @@ export function createLensPanel(api: SafelightAPI) {
     void api.stores.useDevelopStore.getState().commitEdit(label);
 
   function ModeToggle(props: { mode: LensMode }) {
+    const t = api.i18n.useT();
     return h(ui.SegmentedControl, {
       value: props.mode,
       onChange: (v: string) => updateState({ mode: v as LensMode }, "Lens Mode"),
-      options: MODES,
+      options: MODES.map((m) => ({ ...m, label: t(m.label) })),
       size: "sm",
     });
   }
 
   function slider(
+    t: Translate,
     label: string,
     key: keyof LensState,
     value: number,
@@ -59,7 +63,7 @@ export function createLensPanel(api: SafelightAPI) {
   ) {
     return h(api.components.Slider, {
       key: label,
-      label,
+      label: t(label),
       value,
       min,
       max,
@@ -69,12 +73,12 @@ export function createLensPanel(api: SafelightAPI) {
     });
   }
 
-  function correction(title: string, key: "distortionEnabled" | "caEnabled" | "vignetteEnabled", enabled: boolean, body: ReactNode = null) {
+  function correction(t: Translate, title: string, key: "distortionEnabled" | "caEnabled" | "vignetteEnabled", enabled: boolean, body: ReactNode = null) {
     return h(
       ui.Section,
       {
         key,
-        title,
+        title: t(title),
         enabled,
         onEnabledChange: (v: boolean) => updateState({ [key]: v }, `Lens ${title} ${v ? "on" : "off"}`),
         children: body,
@@ -82,15 +86,16 @@ export function createLensPanel(api: SafelightAPI) {
     );
   }
 
-  function autoCropToggle(checked: boolean) {
+  function autoCropToggle(t: Translate, checked: boolean) {
     return h(ui.Toggle, {
-      label: "Auto crop",
+      label: t("Auto crop"),
       checked,
       onChange: (v: boolean) => updateState({ autoCrop: v }, `Lens Auto crop ${v ? "on" : "off"}`),
     });
   }
 
   function PickerDialog(props: { onClose: () => void }) {
+    const t = api.i18n.useT();
     const [query, setQuery] = React.useState("");
     const [db, setDb] = React.useState<LensfunLens[]>(getCachedLensDb() ?? []);
 
@@ -137,20 +142,20 @@ export function createLensPanel(api: SafelightAPI) {
           h(ui.TextInput, {
             value: query,
             onChange: (v: string) => setQuery(v),
-            placeholder: "Search lenses…",
+            placeholder: t("Search lenses…"),
             // TextInput forwards native input attrs, so focus-on-open + the
             // accessible name are preserved through the kit.
             autoFocus: true,
-            "aria-label": "Search lenses",
+            "aria-label": t("Search lenses"),
           }),
         ),
         h(
           "div",
           { style: { flex: 1, overflowY: "auto", padding: 4 } },
           db.length === 0
-            ? h("div", { style: { textAlign: "center", padding: 16 } }, h(ui.Text, { tone: "secondary", children: "Loading lens database…" }))
+            ? h("div", { style: { textAlign: "center", padding: 16 } }, h(ui.Text, { tone: "secondary", children: t("Loading lens database…") }))
             : filtered.length === 0
-              ? h("div", { style: { textAlign: "center", padding: 16 } }, h(ui.Text, { tone: "secondary", children: `No lenses matching "${query}"` }))
+              ? h("div", { style: { textAlign: "center", padding: 16 } }, h(ui.Text, { tone: "secondary", children: t('No lenses matching "{query}"', { query }) }))
               : groups.map((group: PickerGroup) =>
                   h(
                     "div",
@@ -201,15 +206,16 @@ export function createLensPanel(api: SafelightAPI) {
                 props.onClose();
               },
             },
-            "Auto-detect",
+            t("Auto-detect"),
           ),
-          h(ui.Button, { variant: "ghost", size: "sm", onClick: props.onClose }, "Cancel"),
+          h(ui.Button, { variant: "ghost", size: "sm", onClick: props.onClose }, t("Cancel")),
         ),
       ),
     );
   }
 
   function LensPanel() {
+    const t = api.i18n.useT();
     const state = useUI((s) => s.state);
     const detectedName = useUI((s) => s.detectedName);
     const source = useUI((s) => s.source);
@@ -235,15 +241,15 @@ export function createLensPanel(api: SafelightAPI) {
                 h(ui.Text, {
                   tone: "secondary",
                   truncate: true,
-                  title: detectedName || "No matching profile found. Click Edit to choose a lens.",
-                  children: detectedName || "No lens detected",
+                  title: detectedName || t("No matching profile found. Click Edit to choose a lens."),
+                  children: detectedName || t("No lens detected"),
                 }),
               ),
-              source ? h(ui.Badge, { children: SOURCE_LABEL[source] ?? source }) : null,
+              source ? h(ui.Badge, { children: source in SOURCE_LABEL ? t(SOURCE_LABEL[source]) : source }) : null,
               h(
                 ui.Button,
-                { variant: "ghost", size: "sm", onClick: () => setPickerOpen(true), title: "Choose lens manually" },
-                "Edit",
+                { variant: "ghost", size: "sm", onClick: () => setPickerOpen(true), title: t("Choose lens manually") },
+                t("Edit"),
               ),
               h(
                 ui.Button,
@@ -251,9 +257,9 @@ export function createLensPanel(api: SafelightAPI) {
                   variant: "ghost",
                   size: "sm",
                   onClick: () => importInputRef.current?.click(),
-                  title: "Import a lens profile: Adobe .lcp or Lensfun .xml",
+                  title: t("Import a lens profile: Adobe .lcp or Lensfun .xml"),
                 },
-                "Import",
+                t("Import"),
               ),
               h("input", {
                 ref: importInputRef,
@@ -267,14 +273,14 @@ export function createLensPanel(api: SafelightAPI) {
                 },
               }),
             ),
-            correction("Distortion", "distortionEnabled", state.distortionEnabled, autoCropToggle(state.autoCrop)),
-            correction("Chromatic aberration", "caEnabled", state.caEnabled),
-            correction("Vignetting", "vignetteEnabled", state.vignetteEnabled),
+            correction(t, "Distortion", "distortionEnabled", state.distortionEnabled, autoCropToggle(t, state.autoCrop)),
+            correction(t, "Chromatic aberration", "caEnabled", state.caEnabled),
+            correction(t, "Vignetting", "vignetteEnabled", state.vignetteEnabled),
             imports.length > 0
               ? h(
                   ui.Button,
                   { variant: "ghost", size: "sm", full: true, onClick: () => setImportsOpen(!importsOpen) },
-                  (importsOpen ? "▾ " : "▸ ") + `Imported profiles (${imports.length})`,
+                  (importsOpen ? "▾ " : "▸ ") + t("Imported profiles ({count})", { count: imports.length }),
                 )
               : null,
             importsOpen
@@ -289,8 +295,8 @@ export function createLensPanel(api: SafelightAPI) {
                     ),
                     h(
                       ui.Button,
-                      { variant: "ghost", size: "sm", disabled: busy, onClick: () => void removeImport(item), title: `Remove ${item.label}` },
-                      "Remove",
+                      { variant: "ghost", size: "sm", disabled: busy, onClick: () => void removeImport(item), title: t("Remove {name}", { name: item.label }) },
+                      t("Remove"),
                     ),
                   ),
                 )
@@ -304,10 +310,10 @@ export function createLensPanel(api: SafelightAPI) {
             key: "sliders",
             gap: 2,
             children: [
-              slider("Distortion", "distortion", state.distortion, -100, 100),
-              state.mode === "manual" ? slider("Fringing", "chromaticAberration", state.chromaticAberration, 0, 100) : null,
-              slider("Defringe", "defringe", state.defringe, 0, 100),
-              state.mode === "manual" ? slider("Vignetting", "vignetting", state.vignetting, -100, 100) : null,
+              slider(t, "Distortion", "distortion", state.distortion, -100, 100),
+              state.mode === "manual" ? slider(t, "Fringing", "chromaticAberration", state.chromaticAberration, 0, 100) : null,
+              slider(t, "Defringe", "defringe", state.defringe, 0, 100),
+              state.mode === "manual" ? slider(t, "Vignetting", "vignetting", state.vignetting, -100, 100) : null,
             ],
           })
         : null;
@@ -319,11 +325,11 @@ export function createLensPanel(api: SafelightAPI) {
             { key: "autoca", style: { display: "flex", alignItems: "center", gap: 6, padding: "2px 0" } },
             h(
               ui.Button,
-              { variant: "ghost", size: "sm", disabled: busy, onClick: () => void runAutoCa(), title: "Estimate chromatic aberration from the image" },
-              busy ? "Analyzing…" : "Auto CA",
+              { variant: "ghost", size: "sm", disabled: busy, onClick: () => void runAutoCa(), title: t("Estimate chromatic aberration from the image") },
+              busy ? t("Analyzing…") : t("Auto CA"),
             ),
             state.caAuto
-              ? h(ui.Button, { variant: "ghost", size: "sm", onClick: clearAutoCa }, "Clear")
+              ? h(ui.Button, { variant: "ghost", size: "sm", onClick: clearAutoCa }, t("Clear"))
               : null,
           )
         : null;
@@ -343,16 +349,16 @@ export function createLensPanel(api: SafelightAPI) {
                   full: true,
                   onClick: () => setAdvancedOpen(!advancedOpen),
                 },
-                (advancedOpen ? "▾ " : "▸ ") + "Advanced defringe",
+                (advancedOpen ? "▾ " : "▸ ") + t("Advanced defringe"),
               ),
               advancedOpen
                 ? h(ui.Stack, {
                     key: "hues",
                     gap: 2,
                     children: [
-                      slider("Purple hue", "defringePurpleHue", state.defringePurpleHue, 0, 360),
-                      slider("Green hue", "defringeGreenHue", state.defringeGreenHue, 0, 360),
-                      slider("Hue radius", "defringeRadius", state.defringeRadius, 1, 120),
+                      slider(t, "Purple hue", "defringePurpleHue", state.defringePurpleHue, 0, 360),
+                      slider(t, "Green hue", "defringeGreenHue", state.defringeGreenHue, 0, 360),
+                      slider(t, "Hue radius", "defringeRadius", state.defringeRadius, 1, 120),
                     ],
                   })
                 : null,
@@ -376,7 +382,7 @@ export function createLensPanel(api: SafelightAPI) {
       pickerOpen ? h(PickerDialog, { onClose: () => setPickerOpen(false) }) : null,
     );
 
-    return h(api.components.Panel, { title: "Lens Correction", defaultOpen: false, children: body });
+    return h(api.components.Panel, { id: "Lens Correction", title: t("Lens Correction"), defaultOpen: false, children: body });
   }
 
   return LensPanel;

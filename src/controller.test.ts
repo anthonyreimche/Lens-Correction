@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import type { ComputeUniformsInput, DevelopState, ProcessingStageContribution, SafelightAPI } from "./safelight";
 import { fakePhoto } from "./fake-photo";
+import { fakeI18n } from "./fake-i18n";
 import type { LensfunLens } from "./db/types";
 import { STATE_KEY } from "./params";
 import {
@@ -131,6 +132,7 @@ beforeEach(() => {
     sourceSize: { width: 0, height: 0, fullWidth: 0, fullHeight: 0, native: false },
   });
   const api = {
+    i18n: fakeI18n().i18n,
     settings: {
       get: <T>(key: string, fallback: T): T => (settings.has(key) ? (settings.get(key) as T) : fallback),
       set: (key: string, value: unknown) => void settings.set(key, value),

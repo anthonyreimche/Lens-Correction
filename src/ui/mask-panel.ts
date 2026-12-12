@@ -33,6 +33,7 @@ export function createLensMaskPanel(api: SafelightAPI) {
   const h = React.createElement;
 
   function LensMaskPanel() {
+    const t = api.i18n.useT();
     const scope = api.develop.useParamScope();
     const [advancedOpen, setAdvancedOpen] = React.useState(false);
     const values = scope.getParams();
@@ -41,7 +42,7 @@ export function createLensMaskPanel(api: SafelightAPI) {
       const value = values[s.key];
       return h(api.components.Slider, {
         key: s.label,
-        label: s.label,
+        label: t(s.label),
         value: typeof value === "number" ? value : s.dflt,
         min: s.min,
         max: s.max,
@@ -59,7 +60,7 @@ export function createLensMaskPanel(api: SafelightAPI) {
         h(
           api.ui.Button,
           { key: "advanced", variant: "ghost", size: "sm", full: true, onClick: () => setAdvancedOpen(!advancedOpen) },
-          (advancedOpen ? "▾ " : "▸ ") + "Advanced defringe",
+          (advancedOpen ? "▾ " : "▸ ") + t("Advanced defringe"),
         ),
         advancedOpen ? HUES.map(slider) : null,
       ],

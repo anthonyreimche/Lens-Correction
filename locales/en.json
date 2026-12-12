@@ -1,0 +1,14 @@
+{
+  "{count} lenses skipped: their calibration format isn't supported.": {
+    "one": "{count} lens skipped: its calibration format isn't supported.",
+    "other": "{count} lenses skipped: their calibration format isn't supported."
+  },
+  "Imported {count} lenses from {name}.": {
+    "one": "Imported {count} lens from {name}.",
+    "other": "Imported {count} lenses from {name}."
+  },
+  "{name} ({count} lenses)": {
+    "one": "{name} ({count} lens)",
+    "other": "{name} ({count} lenses)"
+  }
+}

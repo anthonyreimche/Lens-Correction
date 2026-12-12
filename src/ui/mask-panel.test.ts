@@ -6,6 +6,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import type { DevelopState, ParamScope, SafelightAPI } from "../safelight";
 import { createLensMaskPanel } from "./mask-panel";
+import { fakeI18n } from "../fake-i18n";
 
 interface Element {
   type: unknown;
@@ -98,6 +99,7 @@ function rig(maskBag: Record<string, unknown> = {}, photoBag: Record<string, unk
   };
   const api = {
     react,
+    i18n: fakeI18n().i18n,
     components: { Slider },
     ui: { Button, SegmentedControl, Stack },
     stores: { useDevelopStore: develop },

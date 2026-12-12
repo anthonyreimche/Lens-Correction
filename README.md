@@ -42,6 +42,14 @@ when you want it.
 All processing runs on the GPU as part of Safelight's develop pipeline, so corrections are
 non-destructive and update live.
 
+## Languages
+
+From 1.5.0, on Safelight 3.2.11 or newer, the panel, the lens picker and Preferences ▸ Lens
+Correction follow Safelight's language: English, French, German, Simplified Chinese and
+Traditional Chinese. The translations are in `locales/`, keyed by the English text. Undo's
+step names stay in English, because they are saved with the edit; lens and maker names stay
+as the profiles give them.
+
 ## Install
 
 In Safelight, open **Extensions**, search for "Lens Correction", and install. Or install by

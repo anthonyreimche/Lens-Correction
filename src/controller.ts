@@ -287,11 +287,11 @@ export function rememberedLensIdFor(exif: ExifData): string | null {
 
 /** Estimate lateral CA from the current frame and apply it. */
 export async function runAutoCa(): Promise<void> {
-  uiStore.setState({ busy: true, status: "Analyzing chromatic aberration…" });
+  uiStore.setState({ busy: true, status: api.i18n.t("Analyzing chromatic aberration…") });
   try {
     const result = await estimateAutoCa(api);
     if (!result) {
-      uiStore.setState({ busy: false, status: "Not enough edge detail to estimate CA." });
+      uiStore.setState({ busy: false, status: api.i18n.t("Not enough edge detail to estimate CA.") });
       return;
     }
     const cur = readState();
@@ -306,9 +306,9 @@ export async function runAutoCa(): Promise<void> {
     );
     const pr = ((result.r - 1) * 1000).toFixed(1);
     const pb = ((result.b - 1) * 1000).toFixed(1);
-    uiStore.setState({ busy: false, status: `Auto CA applied (R ${pr}‰, B ${pb}‰).` });
+    uiStore.setState({ busy: false, status: api.i18n.t("Auto CA applied (R {r}‰, B {b}‰).", { r: pr, b: pb }) });
   } catch {
-    uiStore.setState({ busy: false, status: "Auto CA failed." });
+    uiStore.setState({ busy: false, status: api.i18n.t("Auto CA failed.") });
   }
 }
 
@@ -325,11 +325,11 @@ export function importLensProfile(file: File): Promise<void> {
 
 /** Import an Adobe Lens Profile and prefer LCP corrections for this photo. */
 async function importLcp(file: File): Promise<void> {
-  uiStore.setState({ busy: true, status: `Importing ${file.name}…` });
+  uiStore.setState({ busy: true, status: api.i18n.t("Importing {name}…", { name: file.name }) });
   try {
     const profile = await importLcpFile(file);
     if (!profile) {
-      uiStore.setState({ busy: false, status: "Not a readable .lcp profile." });
+      uiStore.setState({ busy: false, status: api.i18n.t("Not a readable .lcp profile.") });
       return;
     }
     // Invalidate the resolution cache so the new library is consulted.
@@ -340,38 +340,39 @@ async function importLcp(file: File): Promise<void> {
     const applied = uiStore.getState().source === "lcp";
     uiStore.setState({
       busy: false,
-      status: applied ? `Imported: ${name}` : `Imported ${name}. It doesn't match this photo's lens.`,
+      status: applied
+        ? api.i18n.t("Imported: {name}", { name })
+        : api.i18n.t("Imported {name}. It doesn't match this photo's lens.", { name }),
     });
   } catch {
-    uiStore.setState({ busy: false, status: "LCP import failed." });
+    uiStore.setState({ busy: false, status: api.i18n.t("LCP import failed.") });
   }
 }
 
-const lensCount = (n: number) => (n === 1 ? "1 lens" : `${n} lenses`);
-
 /** Import a Lensfun XML file into the lens database and re-resolve the photo. */
 async function importLensfun(file: File): Promise<void> {
-  uiStore.setState({ busy: true, status: `Importing ${file.name}…` });
+  uiStore.setState({ busy: true, status: api.i18n.t("Importing {name}…", { name: file.name }) });
   try {
     const { lenses, skipped } = await importLensfunXml(file.name, await file.text());
-    const unread = skipped > 0 ? ` ${lensCount(skipped)} skipped: their calibration format isn't supported.` : "";
+    // Whole sentences side by side, each its own message.
+    const unread = skipped > 0 ? [api.i18n.t("{count} lenses skipped: their calibration format isn't supported.", { count: skipped })] : [];
     if (lenses.length === 0) {
-      uiStore.setState({ busy: false, status: `No usable lenses in this file.${unread}` });
+      uiStore.setState({ busy: false, status: [api.i18n.t("No usable lenses in this file."), ...unread].join(" ") });
       return;
     }
     cacheKey = "";
     await recompute();
     await refreshImports();
-    uiStore.setState({ busy: false, status: `Imported ${lensCount(lenses.length)} from ${file.name}.${unread}` });
+    uiStore.setState({ busy: false, status: [api.i18n.t("Imported {count} lenses from {name}.", { count: lenses.length, name: file.name }), ...unread].join(" ") });
   } catch {
-    uiStore.setState({ busy: false, status: "Lens file import failed." });
+    uiStore.setState({ busy: false, status: api.i18n.t("Lens file import failed.") });
   }
 }
 
 async function refreshImports(): Promise<void> {
   const [files, lcps] = await Promise.all([importedLensFiles(), importedLcps()]);
   const imports: ImportedItem[] = [
-    ...files.map((f) => ({ kind: "xml" as const, key: f.key, label: `${f.name} (${lensCount(f.count)})` })),
+    ...files.map((f) => ({ kind: "xml" as const, key: f.key, label: api.i18n.t("{name} ({count} lenses)", { name: f.name, count: f.count }) })),
     ...lcps.map((p) => ({ kind: "lcp" as const, key: p.key, label: p.model ? `${p.lens} (${p.model})` : p.lens })),
   ];
   uiStore.setState({ imports });
@@ -383,7 +384,7 @@ export async function removeImport(item: ImportedItem): Promise<void> {
   cacheKey = "";
   await recompute();
   await refreshImports();
-  uiStore.setState({ status: `Removed ${item.label}.` });
+  uiStore.setState({ status: api.i18n.t("Removed {name}.", { name: item.label }) });
 }
 
 /** An .lcp arrived through the Presets panel's import. */

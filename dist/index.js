@@ -423487,14 +423487,14 @@ function rememberedLensIdFor(exif) {
 async function runAutoCa() {
 	uiStore.setState({
 		busy: true,
-		status: "Analyzing chromatic aberration…"
+		status: api.i18n.t("Analyzing chromatic aberration…")
 	});
 	try {
 		const result = await estimateAutoCa(api);
 		if (!result) {
 			uiStore.setState({
 				busy: false,
-				status: "Not enough edge detail to estimate CA."
+				status: api.i18n.t("Not enough edge detail to estimate CA.")
 			});
 			return;
 		}
@@ -423509,12 +423509,15 @@ async function runAutoCa() {
 		const pb = ((result.b - 1) * 1e3).toFixed(1);
 		uiStore.setState({
 			busy: false,
-			status: `Auto CA applied (R ${pr}‰, B ${pb}‰).`
+			status: api.i18n.t("Auto CA applied (R {r}‰, B {b}‰).", {
+				r: pr,
+				b: pb
+			})
 		});
 	} catch {
 		uiStore.setState({
 			busy: false,
-			status: "Auto CA failed."
+			status: api.i18n.t("Auto CA failed.")
 		});
 	}
 }
@@ -423535,14 +423538,14 @@ function importLensProfile(file) {
 async function importLcp(file) {
 	uiStore.setState({
 		busy: true,
-		status: `Importing ${file.name}…`
+		status: api.i18n.t("Importing {name}…", { name: file.name })
 	});
 	try {
 		const profile = await importLcpFile(file);
 		if (!profile) {
 			uiStore.setState({
 				busy: false,
-				status: "Not a readable .lcp profile."
+				status: api.i18n.t("Not a readable .lcp profile.")
 			});
 			return;
 		}
@@ -423557,29 +423560,28 @@ async function importLcp(file) {
 		const applied = uiStore.getState().source === "lcp";
 		uiStore.setState({
 			busy: false,
-			status: applied ? `Imported: ${name}` : `Imported ${name}. It doesn't match this photo's lens.`
+			status: applied ? api.i18n.t("Imported: {name}", { name }) : api.i18n.t("Imported {name}. It doesn't match this photo's lens.", { name })
 		});
 	} catch {
 		uiStore.setState({
 			busy: false,
-			status: "LCP import failed."
+			status: api.i18n.t("LCP import failed.")
 		});
 	}
 }
-const lensCount = (n) => n === 1 ? "1 lens" : `${n} lenses`;
 /** Import a Lensfun XML file into the lens database and re-resolve the photo. */
 async function importLensfun(file) {
 	uiStore.setState({
 		busy: true,
-		status: `Importing ${file.name}…`
+		status: api.i18n.t("Importing {name}…", { name: file.name })
 	});
 	try {
 		const { lenses, skipped } = await importLensfunXml(file.name, await file.text());
-		const unread = skipped > 0 ? ` ${lensCount(skipped)} skipped: their calibration format isn't supported.` : "";
+		const unread = skipped > 0 ? [api.i18n.t("{count} lenses skipped: their calibration format isn't supported.", { count: skipped })] : [];
 		if (lenses.length === 0) {
 			uiStore.setState({
 				busy: false,
-				status: `No usable lenses in this file.${unread}`
+				status: [api.i18n.t("No usable lenses in this file."), ...unread].join(" ")
 			});
 			return;
 		}
@@ -423588,12 +423590,15 @@ async function importLensfun(file) {
 		await refreshImports();
 		uiStore.setState({
 			busy: false,
-			status: `Imported ${lensCount(lenses.length)} from ${file.name}.${unread}`
+			status: [api.i18n.t("Imported {count} lenses from {name}.", {
+				count: lenses.length,
+				name: file.name
+			}), ...unread].join(" ")
 		});
 	} catch {
 		uiStore.setState({
 			busy: false,
-			status: "Lens file import failed."
+			status: api.i18n.t("Lens file import failed.")
 		});
 	}
 }
@@ -423602,7 +423607,10 @@ async function refreshImports() {
 	const imports = [...files.map((f) => ({
 		kind: "xml",
 		key: f.key,
-		label: `${f.name} (${lensCount(f.count)})`
+		label: api.i18n.t("{name} ({count} lenses)", {
+			name: f.name,
+			count: f.count
+		})
 	})), ...lcps.map((p) => ({
 		kind: "lcp",
 		key: p.key,
@@ -423616,7 +423624,7 @@ async function removeImport(item) {
 	cacheKey = "";
 	await recompute();
 	await refreshImports();
-	uiStore.setState({ status: `Removed ${item.label}.` });
+	uiStore.setState({ status: api.i18n.t("Removed {name}.", { name: item.label }) });
 }
 /** An .lcp arrived through the Presets panel's import. */
 function lcpImportedElsewhere() {
@@ -423737,17 +423745,21 @@ function createLensPanel(api) {
 	const useUI = getUIStore();
 	const commit = (label) => void api.stores.useDevelopStore.getState().commitEdit(label);
 	function ModeToggle(props) {
+		const t = api.i18n.useT();
 		return h(ui.SegmentedControl, {
 			value: props.mode,
 			onChange: (v) => updateState({ mode: v }, "Lens Mode"),
-			options: MODES,
+			options: MODES.map((m) => ({
+				...m,
+				label: t(m.label)
+			})),
 			size: "sm"
 		});
 	}
-	function slider(label, key, value, min, max) {
+	function slider(t, label, key, value, min, max) {
 		return h(api.components.Slider, {
 			key: label,
-			label,
+			label: t(label),
 			value,
 			min,
 			max,
@@ -423756,23 +423768,24 @@ function createLensPanel(api) {
 			onCommit: () => commit(`Lens ${label}`)
 		});
 	}
-	function correction(title, key, enabled, body = null) {
+	function correction(t, title, key, enabled, body = null) {
 		return h(ui.Section, {
 			key,
-			title,
+			title: t(title),
 			enabled,
 			onEnabledChange: (v) => updateState({ [key]: v }, `Lens ${title} ${v ? "on" : "off"}`),
 			children: body
 		});
 	}
-	function autoCropToggle(checked) {
+	function autoCropToggle(t, checked) {
 		return h(ui.Toggle, {
-			label: "Auto crop",
+			label: t("Auto crop"),
 			checked,
 			onChange: (v) => updateState({ autoCrop: v }, `Lens Auto crop ${v ? "on" : "off"}`)
 		});
 	}
 	function PickerDialog(props) {
+		const t = api.i18n.useT();
 		const [query, setQuery] = React.useState("");
 		const [db, setDb] = React.useState(getCachedLensDb() ?? []);
 		React.useEffect(() => {
@@ -423808,9 +423821,9 @@ function createLensPanel(api) {
 		} }, h(ui.TextInput, {
 			value: query,
 			onChange: (v) => setQuery(v),
-			placeholder: "Search lenses…",
+			placeholder: t("Search lenses…"),
 			autoFocus: true,
-			"aria-label": "Search lenses"
+			"aria-label": t("Search lenses")
 		})), h("div", { style: {
 			flex: 1,
 			overflowY: "auto",
@@ -423820,13 +423833,13 @@ function createLensPanel(api) {
 			padding: 16
 		} }, h(ui.Text, {
 			tone: "secondary",
-			children: "Loading lens database…"
+			children: t("Loading lens database…")
 		})) : filtered.length === 0 ? h("div", { style: {
 			textAlign: "center",
 			padding: 16
 		} }, h(ui.Text, {
 			tone: "secondary",
-			children: `No lenses matching "${query}"`
+			children: t("No lenses matching \"{query}\"", { query })
 		})) : groups.map((group) => h("div", {
 			key: group.maker,
 			style: { marginBottom: 4 }
@@ -423864,13 +423877,14 @@ function createLensPanel(api) {
 				}, "Auto Lens");
 				props.onClose();
 			}
-		}, "Auto-detect"), h(ui.Button, {
+		}, t("Auto-detect")), h(ui.Button, {
 			variant: "ghost",
 			size: "sm",
 			onClick: props.onClose
-		}, "Cancel"))));
+		}, t("Cancel")))));
 	}
 	function LensPanel() {
+		const t = api.i18n.useT();
 		const state = useUI((s) => s.state);
 		const detectedName = useUI((s) => s.detectedName);
 		const source = useUI((s) => s.source);
@@ -423899,19 +423913,19 @@ function createLensPanel(api) {
 		} }, h(ui.Text, {
 			tone: "secondary",
 			truncate: true,
-			title: detectedName || "No matching profile found. Click Edit to choose a lens.",
-			children: detectedName || "No lens detected"
-		})), source ? h(ui.Badge, { children: SOURCE_LABEL[source] ?? source }) : null, h(ui.Button, {
+			title: detectedName || t("No matching profile found. Click Edit to choose a lens."),
+			children: detectedName || t("No lens detected")
+		})), source ? h(ui.Badge, { children: source in SOURCE_LABEL ? t(SOURCE_LABEL[source]) : source }) : null, h(ui.Button, {
 			variant: "ghost",
 			size: "sm",
 			onClick: () => setPickerOpen(true),
-			title: "Choose lens manually"
-		}, "Edit"), h(ui.Button, {
+			title: t("Choose lens manually")
+		}, t("Edit")), h(ui.Button, {
 			variant: "ghost",
 			size: "sm",
 			onClick: () => importInputRef.current?.click(),
-			title: "Import a lens profile: Adobe .lcp or Lensfun .xml"
-		}, "Import"), h("input", {
+			title: t("Import a lens profile: Adobe .lcp or Lensfun .xml")
+		}, t("Import")), h("input", {
 			ref: importInputRef,
 			type: "file",
 			accept: ".lcp,.xml",
@@ -423921,12 +423935,12 @@ function createLensPanel(api) {
 				e.target.value = "";
 				if (f) importLensProfile(f);
 			}
-		})), correction("Distortion", "distortionEnabled", state.distortionEnabled, autoCropToggle(state.autoCrop)), correction("Chromatic aberration", "caEnabled", state.caEnabled), correction("Vignetting", "vignetteEnabled", state.vignetteEnabled), imports.length > 0 ? h(ui.Button, {
+		})), correction(t, "Distortion", "distortionEnabled", state.distortionEnabled, autoCropToggle(t, state.autoCrop)), correction(t, "Chromatic aberration", "caEnabled", state.caEnabled), correction(t, "Vignetting", "vignetteEnabled", state.vignetteEnabled), imports.length > 0 ? h(ui.Button, {
 			variant: "ghost",
 			size: "sm",
 			full: true,
 			onClick: () => setImportsOpen(!importsOpen)
-		}, (importsOpen ? "▾ " : "▸ ") + `Imported profiles (${imports.length})`) : null, importsOpen ? imports.map((item) => h("div", {
+		}, (importsOpen ? "▾ " : "▸ ") + t("Imported profiles ({count})", { count: imports.length })) : null, importsOpen ? imports.map((item) => h("div", {
 			key: `${item.kind}:${item.key}`,
 			style: {
 				display: "flex",
@@ -423946,16 +423960,16 @@ function createLensPanel(api) {
 			size: "sm",
 			disabled: busy,
 			onClick: () => void removeImport(item),
-			title: `Remove ${item.label}`
-		}, "Remove"))) : null) : null;
+			title: t("Remove {name}", { name: item.label })
+		}, t("Remove")))) : null) : null;
 		const sliderBlock = state.mode !== "off" ? h(ui.Stack, {
 			key: "sliders",
 			gap: 2,
 			children: [
-				slider("Distortion", "distortion", state.distortion, -100, 100),
-				state.mode === "manual" ? slider("Fringing", "chromaticAberration", state.chromaticAberration, 0, 100) : null,
-				slider("Defringe", "defringe", state.defringe, 0, 100),
-				state.mode === "manual" ? slider("Vignetting", "vignetting", state.vignetting, -100, 100) : null
+				slider(t, "Distortion", "distortion", state.distortion, -100, 100),
+				state.mode === "manual" ? slider(t, "Fringing", "chromaticAberration", state.chromaticAberration, 0, 100) : null,
+				slider(t, "Defringe", "defringe", state.defringe, 0, 100),
+				state.mode === "manual" ? slider(t, "Vignetting", "vignetting", state.vignetting, -100, 100) : null
 			]
 		}) : null;
 		const autoCaBlock = state.mode !== "off" ? h("div", {
@@ -423971,12 +423985,12 @@ function createLensPanel(api) {
 			size: "sm",
 			disabled: busy,
 			onClick: () => void runAutoCa(),
-			title: "Estimate chromatic aberration from the image"
-		}, busy ? "Analyzing…" : "Auto CA"), state.caAuto ? h(ui.Button, {
+			title: t("Estimate chromatic aberration from the image")
+		}, busy ? t("Analyzing…") : t("Auto CA")), state.caAuto ? h(ui.Button, {
 			variant: "ghost",
 			size: "sm",
 			onClick: clearAutoCa
-		}, "Clear") : null) : null;
+		}, t("Clear")) : null) : null;
 		const advancedBlock = state.mode !== "off" ? h(ui.Stack, {
 			key: "adv",
 			gap: 2,
@@ -423986,13 +424000,13 @@ function createLensPanel(api) {
 				size: "sm",
 				full: true,
 				onClick: () => setAdvancedOpen(!advancedOpen)
-			}, (advancedOpen ? "▾ " : "▸ ") + "Advanced defringe"), advancedOpen ? h(ui.Stack, {
+			}, (advancedOpen ? "▾ " : "▸ ") + t("Advanced defringe")), advancedOpen ? h(ui.Stack, {
 				key: "hues",
 				gap: 2,
 				children: [
-					slider("Purple hue", "defringePurpleHue", state.defringePurpleHue, 0, 360),
-					slider("Green hue", "defringeGreenHue", state.defringeGreenHue, 0, 360),
-					slider("Hue radius", "defringeRadius", state.defringeRadius, 1, 120)
+					slider(t, "Purple hue", "defringePurpleHue", state.defringePurpleHue, 0, 360),
+					slider(t, "Green hue", "defringeGreenHue", state.defringeGreenHue, 0, 360),
+					slider(t, "Hue radius", "defringeRadius", state.defringeRadius, 1, 120)
 				]
 			}) : null]
 		}) : null;
@@ -424011,7 +424025,8 @@ function createLensPanel(api) {
 			gap: 4
 		} }, h(ModeToggle, { mode: state.mode }), profileBlock, sliderBlock, autoCaBlock, advancedBlock, statusLine, pickerOpen ? h(PickerDialog, { onClose: () => setPickerOpen(false) }) : null);
 		return h(api.components.Panel, {
-			title: "Lens Correction",
+			id: "Lens Correction",
+			title: t("Lens Correction"),
 			defaultOpen: false,
 			children: body
 		});
@@ -424068,6 +424083,7 @@ function createLensMaskPanel(api) {
 	const React = api.react;
 	const h = React.createElement;
 	function LensMaskPanel() {
+		const t = api.i18n.useT();
 		const scope = api.develop.useParamScope();
 		const [advancedOpen, setAdvancedOpen] = React.useState(false);
 		const values = scope.getParams();
@@ -424075,7 +424091,7 @@ function createLensMaskPanel(api) {
 			const value = values[s.key];
 			return h(api.components.Slider, {
 				key: s.label,
-				label: s.label,
+				label: t(s.label),
 				value: typeof value === "number" ? value : s.dflt,
 				min: s.min,
 				max: s.max,
@@ -424095,7 +424111,7 @@ function createLensMaskPanel(api) {
 					size: "sm",
 					full: true,
 					onClick: () => setAdvancedOpen(!advancedOpen)
-				}, (advancedOpen ? "▾ " : "▸ ") + "Advanced defringe"),
+				}, (advancedOpen ? "▾ " : "▸ ") + t("Advanced defringe")),
 				advancedOpen ? HUES.map(slider) : null
 			]
 		});

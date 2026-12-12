@@ -33,6 +33,7 @@ vi.mock("../db/loader", () => ({
 }));
 
 import { createLensPanel } from "./panel";
+import { fakeI18n } from "../fake-i18n";
 
 interface Element {
   type: unknown;
@@ -84,6 +85,7 @@ function rig() {
   };
   const api = {
     react,
+    i18n: fakeI18n().i18n,
     components: { Panel, Slider },
     ui: {
       Button,
