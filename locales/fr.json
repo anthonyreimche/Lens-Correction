@@ -31,7 +31,7 @@
   "Remove {name}": "Retirer {name}",
   "Remove": "Retirer",
   "Fringing": "Franges colorées",
-  "Defringe": "Suppression des franges",
+  "Defringe": "Anti-franges",
   "Estimate chromatic aberration from the image": "Estimer l'aberration chromatique à partir de l'image",
   "Analyzing…": "Analyse…",
   "Auto CA": "AC auto",
