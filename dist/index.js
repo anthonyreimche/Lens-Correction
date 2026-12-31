@@ -421608,7 +421608,8 @@ function mergeLenses(base, overrides) {
 			merged[slot] = {
 				...lens,
 				id: existing.id,
-				...cameras && { cameras }
+				...cameras && { cameras },
+				imported: true
 			};
 			continue;
 		}
@@ -421617,7 +421618,8 @@ function mergeLenses(base, overrides) {
 		slotByKey.set(key, merged.length);
 		merged.push({
 			...lens,
-			id
+			id,
+			imported: true
 		});
 	}
 	return merged.sort(byName);
@@ -422236,8 +422238,10 @@ function shotCropFactor(lens, shot) {
 //#endregion
 //#region src/db/matcher.ts
 /** Find the best matching Lensfun lens for the given EXIF, or null. A body with
-*  a built-in lens can only be wearing that lens, so the camera decides first. */
-function matchLens(exif, db) {
+*  a built-in lens can only be wearing that lens, so the camera decides first.
+*  Of lenses that match equally well, one the user imported wins. */
+function matchLens(exif, lenses) {
+	const db = lenses.some((lens) => lens.imported) ? [...lenses.filter((lens) => lens.imported), ...lenses.filter((lens) => !lens.imported)] : lenses;
 	const builtIn = builtInLenses(exif, db);
 	return builtIn.length > 0 ? pickBuiltInLens(builtIn, exif.lens) : matchByLensName(exif, db);
 }

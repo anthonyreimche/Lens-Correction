@@ -46,6 +46,8 @@ export interface LensfunLens {
   /** Bodies this lens is built into (fixed-lens cameras only), from the Lensfun
    *  `<camera>` blocks sharing its mount. Absent for interchangeable lenses. */
   cameras?: LensfunCamera[];
+  /** From a file the user imported, rather than the bundled database. */
+  imported?: true;
 }
 
 export interface LensfunCamera {

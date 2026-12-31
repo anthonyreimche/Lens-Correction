@@ -19,7 +19,9 @@ when you want it.
   proprietary RAWs (Sony ARW, Panasonic RW2, Micro-4/3) is in progress.
 - **Import your own profiles** — the **Import** button next to the lens name takes an Adobe
   Lens Profile (`.lcp`) or a Lensfun `.xml` database file. A
-  Lensfun file's lenses join the built-in list; a lens already in it takes your calibration.
+  Lensfun file's lenses join the built-in list; a lens already in it takes your calibration,
+  and if the built-in one was made on another sensor size, yours is used. The **Lens Profile Maker**
+  extension makes such a file from shots of a printed checkerboard.
   Importing a file with the same name again replaces it, and **Imported profiles** lists
   your imports with a button to remove each. LCP profiles are matched to the exact lens
   name, use the raw or JPEG calibration to suit the photo, and support fisheye lenses.

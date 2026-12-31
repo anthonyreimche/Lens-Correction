@@ -347,6 +347,15 @@ describe("mergeLenses", () => {
     expect(mergeLenses(withBody, [mine])[0].cameras).toEqual([{ maker: "Fujifilm", model: "GFX100RF" }]);
   });
 
+  it("marks the imported lenses, replaced or new, and no other", () => {
+    const [mine] = build(doc(sigma)).lenses;
+    const merged = mergeLenses(base, [mine, { ...mine, cropFactor: 2 }]);
+    expect(merged.map((l) => [l.model, l.cropFactor, l.imported])).toEqual(
+      merged.map((l) => [l.model, l.cropFactor, l.model === "Sigma 19mm f/2.8 DN" ? true : undefined]),
+    );
+    expect(merged.filter((l) => l.imported)).toHaveLength(2);
+  });
+
   it("leaves the base list untouched", () => {
     const [mine] = build(doc(sigma.replace('a="0.012"', 'a="0.5"'))).lenses;
     mergeLenses(base, [mine]);

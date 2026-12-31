@@ -58,13 +58,13 @@ export function mergeLenses(base, overrides) {
     if (slot !== undefined) {
       const existing = merged[slot];
       const cameras = lens.cameras?.length ? lens.cameras : existing.cameras;
-      merged[slot] = { ...lens, id: existing.id, ...(cameras && { cameras }) };
+      merged[slot] = { ...lens, id: existing.id, ...(cameras && { cameras }), imported: true };
       continue;
     }
     const id = uniqueId(lens, usedIds);
     usedIds.add(id);
     slotByKey.set(key, merged.length);
-    merged.push({ ...lens, id });
+    merged.push({ ...lens, id, imported: true });
   }
   return merged.sort(byName);
 }

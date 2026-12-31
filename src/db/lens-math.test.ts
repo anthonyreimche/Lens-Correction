@@ -48,6 +48,19 @@ describe("matchLens", () => {
     const nokton = lens({ id: "nokton", maker: "Voigtländer", model: "Voigtlander Nokton 58mm F1.4 SLII", focalMin: 58, focalMax: 58 });
     expect(matchLens({ lens: "Nokton 58mm F1.4 SLII", lensMake: "Voigtlander" }, [nokton])?.id).toBe("nokton");
   });
+
+  describe("with a profile the user imported", () => {
+    const mine = lens({ id: "mine", cropFactor: 1.6, imported: true });
+
+    it("takes it over the built-in one of the same name, whichever is listed first", () => {
+      expect(matchLens({ lens: "EF 50mm f/1.8 STM" }, [...db, mine])?.id).toBe("mine");
+      expect(matchLens({ lens: "Canon EF 50mm f/1.8 STM" }, [...db, mine])?.id).toBe("mine");
+    });
+
+    it("still prefers a built-in lens that fits the name better", () => {
+      expect(matchLens({ lens: "EF 24-70mm f/2.8L II USM", lensMake: "Canon" }, [...db, { ...mine, model: "EF 24-70mm f/2.8L USM" }])?.id).toBe("zoom");
+    });
+  });
 });
 
 const fixedLens = (
@@ -129,6 +142,13 @@ describe("matchLens on fixed-lens bodies", () => {
   ])("matches EXIF %s / %s to Lensfun %s / %s", (exifMake, exifModel, maker, model) => {
     const body = fixedLens("body", `${model} & compatibles`, [{ maker, model }]);
     expect(matchLens({ cameraMake: exifMake, cameraModel: exifModel }, [lens(), body])?.id).toBe("body");
+  });
+
+  it("takes an imported profile of the body over its built-in one", () => {
+    const body = [{ maker: "Fujifilm", model: "GFX100RF" }];
+    const stock = fixedLens("gfx", "GFX100RF", body);
+    const mine = fixedLens("mine", "GFX100RF mine", body, { imported: true });
+    expect(matchLens({ cameraMake: "FUJIFILM", cameraModel: "GFX100RF" }, [stock, mine])?.id).toBe("mine");
   });
 
   describe("does not confuse neighbouring model names", () => {

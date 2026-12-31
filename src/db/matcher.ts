@@ -14,8 +14,10 @@ interface MatchResult {
 }
 
 /** Find the best matching Lensfun lens for the given EXIF, or null. A body with
- *  a built-in lens can only be wearing that lens, so the camera decides first. */
-export function matchLens(exif: ExifData, db: LensfunLens[]): LensfunLens | null {
+ *  a built-in lens can only be wearing that lens, so the camera decides first.
+ *  Of lenses that match equally well, one the user imported wins. */
+export function matchLens(exif: ExifData, lenses: LensfunLens[]): LensfunLens | null {
+  const db = lenses.some((lens) => lens.imported) ? [...lenses.filter((lens) => lens.imported), ...lenses.filter((lens) => !lens.imported)] : lenses;
   const builtIn = builtInLenses(exif, db);
   return builtIn.length > 0 ? pickBuiltInLens(builtIn, exif.lens) : matchByLensName(exif, db);
 }
