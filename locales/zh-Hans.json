@@ -27,6 +27,8 @@
   "Distortion": "扭曲",
   "Chromatic aberration": "色差",
   "Vignetting": "暗角",
+  "Update vignetting": "更新暗角校正",
+  "This photo's vignetting is corrected after the RAW tone curve, as before version 1.6.0, which leaves bright corners too bright and dark ones too dark. Update it to correct the light itself. Its look can change. Undo puts it back.": "此照片的暗角在 RAW 色调曲线之后校正（与 1.6.0 之前的版本相同），明亮的边角会过亮，暗的边角会过暗。更新后将直接校正光线本身。照片外观可能会改变。撤销可恢复。",
   "Imported profiles ({count})": "已导入的配置文件（{count}）",
   "Remove {name}": "移除 {name}",
   "Remove": "移除",

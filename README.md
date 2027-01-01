@@ -12,6 +12,12 @@ when you want it.
   (thousands of camera + lens calibrations): geometric distortion, transverse chromatic
   aberration, and vignetting, interpolated to the exact focal length, aperture, and focus
   distance of each shot.
+- **Vignetting corrected in the sensor's light** (from 1.6.0) — a RAW's vignetting is undone
+  ahead of the tone curve, so an evenly lit wall comes out even at any brightness. Earlier
+  versions corrected it after the curve, which left bright corners too bright and dark ones
+  too dark. Photos you haven't edited, and edits you start now, use the new order. A photo you
+  edited before keeps its look until you click **Update vignetting** in the panel; Undo puts
+  it back.
 - **Embedded RAW corrections** — reads the camera maker's own correction data baked into the
   file, so many lenses correct perfectly even when no Lensfun profile exists. Today this covers
   **DNG** files (the standardized DNG OpcodeList3: distortion + vignetting) and **Fujifilm RAF**

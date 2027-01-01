@@ -24,7 +24,10 @@ import {
   withRenderer,
   type Frame,
 } from "@/rendering/webgl/webgl.test-support";
-import { STAGE } from "@lc/params";
+import { STAGE, computeStageUniforms, defaultState } from "@lc/params";
+import { resolveProfile } from "@lc/db/interpolate";
+import type { LensfunLens, ResolvedProfile } from "@lc/db/types";
+import LENSES from "@lc/../data/lens-profiles.json";
 import { alwaysStages, defringeStage, defringeV1Stage, distortionStage, vignetteStage } from "@lc/stages";
 import { distortionScale, shaderRadius, type DistortionUniforms } from "@lc/distortion";
 
@@ -288,6 +291,69 @@ describe("Lens Correction vignetting with distortion corrected", () => {
     console.log(`[lc-gpu] vignetting under a warp: corner gain ${cornerGain.toFixed(3)}; max relative error ${max.toExponential(2)}; worst ${worst}`);
     expect(cornerGain).toBeLessThan(2);
     expect(max).toBeLessThan(1e-3);
+  });
+});
+
+// An evenly lit surface as a RAW holds it: the light times the lens's falloff.
+// Corrected, it must come out as the same surface without a lens in front of
+// it, through the baseline tone a RAW gets, at every brightness.
+describe("Lens Correction vignetting on an evenly lit RAW", () => {
+  const RAW_PROBE = { ...OPEN_PROBE, id: "test.lc-raw-probe", sig: "test.lc-raw-probe", skipBaseCurve: false };
+  const LEVELS = [0.02, 0.05, 0.1, 0.2, 0.4, 0.7, 0.95];
+  const NIKON = "Nikkor Z 50mm f/1.8 S";
+  const nikon = (LENSES as unknown as LensfunLens[]).find((l) => l.model === NIKON)!;
+  const LENS_FALLOFF: [string, number[]][] = [
+    [`Lensfun's ${NIKON} at f/1.8`, resolveProfile(nikon, 50, 1.8, 1000).vignetting!.k],
+    ["a home-made profile", [-0.45, -0.2, 0.12]],
+  ];
+  const profile = (k: number[]): ResolvedProfile => ({
+    lensId: "test",
+    lensName: "Test",
+    source: "lensfun",
+    distortion: null,
+    tca: null,
+    vignetting: { k: k as [number, number, number] },
+  });
+
+  /** Green in linear light at the centre and in the four corners' mean. */
+  function render(k: number[] | null, level: number, order: "light" | "tone", over: Parameters<typeof identityParams>[0] = {}): { centre: number; corner: number } {
+    const scene = floatImage(W, H, (x, y) => {
+      const r2 = radius(x, y) ** 2;
+      const v = level * (k ? 1 + k[0] * r2 + k[1] * r2 ** 2 + k[2] * r2 ** 3 : 1);
+      return [v, v, v];
+    });
+    const photo = k ? computeStageUniforms(defaultState(true), profile(k), W / H, undefined, order) : {};
+    const stages = [...builtinStages(), ...(alwaysStages as ProcessingStageContribution[])];
+    const frame = withRenderer({ stages, pipeline: RAW_PROBE }, (r) => {
+      r.setImage(scene);
+      r.setContributedParams(photo);
+      r.setParams(identityParams({ processVersion: CURRENT_PROCESS_VERSION, ...over }));
+      return r.captureFloatFrame();
+    });
+    if (!frame) throw new Error("captureFloatFrame returned null");
+    const at = (x: number, y: number) => frame.data[(y * W + x) * 4 + 1];
+    return { centre: at(W / 2, H / 2), corner: (at(1, 1) + at(W - 2, 1) + at(1, H - 2) + at(W - 2, H - 2)) / 4 };
+  }
+
+  it.each(LENS_FALLOFF)("comes out even at every brightness: %s", (name, k) => {
+    for (const level of LEVELS) {
+      const even = render(null, level, "light");
+      const { centre, corner } = render(k, level, "light");
+      const older = render(k, level, "tone");
+      console.log(
+        `[lc-gpu] ${name}, light ${level}: corner over centre ${((100 * corner) / centre).toFixed(1)} %, ` +
+          `in the older order ${((100 * older.corner) / older.centre).toFixed(1)} %; without a lens ${even.corner.toFixed(4)}, corrected ${corner.toFixed(4)}`,
+      );
+      expect.soft(Math.abs(corner / even.corner - 1), `corner at ${level}`).toBeLessThan(0.01);
+      expect.soft(Math.abs(centre / even.centre - 1), `centre at ${level}`).toBeLessThan(0.01);
+    }
+  });
+
+  it("stays even through Safelight's own noise reduction", () => {
+    const [, k] = LENS_FALLOFF[1];
+    const { centre, corner } = render(k, 0.4, "light", { colorNR: 25, luminanceNR: 50 });
+    console.log(`[lc-gpu] with noise reduction: corner over centre ${((100 * corner) / centre).toFixed(1)} %`);
+    expect(Math.abs(corner / centre - 1)).toBeLessThan(0.01);
   });
 });
 

@@ -15,6 +15,7 @@ export const STAGE = {
   distortion: `${EXT_ID}.distortion`,
   ca: `${EXT_ID}.ca`,
   vignette: `${EXT_ID}.vignette`,
+  vignetteLight: `${EXT_ID}.vignette-light`,
   defringe: `${EXT_ID}.defringe`,
   defringeV1: `${EXT_ID}.defringe-v1`,
 } as const;
@@ -23,6 +24,15 @@ export const STAGE = {
 // photo. It has no GLSL descriptor, so the host preserves it verbatim across
 // save/load even while the extension is disabled.
 export const STATE_KEY = `${EXT_ID}:state`;
+
+/** Where a photo's vignetting is corrected: in the light the sensor took, or
+ *  after the RAW baseline tone, as versions before 1.6.0 did (vignette-order.ts). */
+export type VignetteOrder = "light" | "tone";
+
+/** 1 on a photo whose vignetting is corrected in the sensor's light, else 0.
+ *  A computed value, so it is stored with the photo and a paste, a preset or
+ *  Copy Settings never carries it to another. */
+export const VIGNETTE_ORDER_KEY = `${STAGE.vignetteLight}.vigInLight`;
 
 export type LensMode = "off" | "profile" | "manual";
 export type ProfilePref = "auto" | "lensfun" | "embedded" | "lcp";
@@ -157,13 +167,15 @@ export function caReach(value: (key: string) => number, size: { width: number; h
  * `aspect` is the image's width/height (for CPU auto-crop and the CA prepass's
  * radius normalization; the in-shader stages use the engine's uImageAspect).
  * `size` is the decoded photo's pixels, which the CA stage's reach is counted
- * in; without it the reach is 0.
+ * in; without it the reach is 0. `order` says which of the two vignetting
+ * stages corrects the photo; the other one's values stay 0.
  */
 export function computeStageUniforms(
   state: LensState,
   profile: ResolvedProfile | null,
   aspect: number,
   size?: { width: number; height: number },
+  order: VignetteOrder = "light",
 ): Record<string, number> {
   const out: Record<string, number> = {};
   const set = (stageId: string, key: string, value: number) => {
@@ -234,17 +246,17 @@ export function computeStageUniforms(
   }
   set(STAGE.ca, "caReach", size ? caReach((key) => out[qk(STAGE.ca, key)], size) : 0);
 
-  // ── Vignetting (scene-linear) ──
-  set(STAGE.vignette, "vigManual", mode === "manual" ? state.vignetting : 0);
-  if (useProfile && profile!.vignetting && state.vignetteEnabled) {
-    set(STAGE.vignette, "vigK1", profile!.vignetting.k[0]);
-    set(STAGE.vignette, "vigK2", profile!.vignetting.k[1]);
-    set(STAGE.vignette, "vigK3", profile!.vignetting.k[2]);
-  } else {
-    set(STAGE.vignette, "vigK1", 0);
-    set(STAGE.vignette, "vigK2", 0);
-    set(STAGE.vignette, "vigK3", 0);
+  // ── Vignetting (decode, or scene-linear in the older order) ──
+  const vigK = (useProfile && state.vignetteEnabled && profile!.vignetting?.k) || [0, 0, 0];
+  const vigManual = mode === "manual" ? state.vignetting : 0;
+  for (const [stageId, at] of [[STAGE.vignetteLight, "light"], [STAGE.vignette, "tone"]] as const) {
+    const on = order === at;
+    set(stageId, "vigManual", on ? vigManual : 0);
+    set(stageId, "vigK1", on ? vigK[0] : 0);
+    set(stageId, "vigK2", on ? vigK[1] : 0);
+    set(stageId, "vigK3", on ? vigK[2] : 0);
   }
+  out[VIGNETTE_ORDER_KEY] = order === "light" ? 1 : 0;
 
   // ── Defringe (effects) ──
   set(STAGE.defringe, "dfAmount", mode !== "off" ? state.defringe : 0);

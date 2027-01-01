@@ -16,7 +16,7 @@ interface FakeStore<T> {
   subscribe(listener: (state: T, prev: T) => void): () => void;
 }
 
-type FakeDevelop = Pick<DevelopState, "photoId" | "paramBag" | "setParam" | "setDynParam" | "setDynParams" | "commitEdit">;
+type FakeDevelop = Pick<DevelopState, "photoId" | "paramBag" | "setParam" | "setDynParam" | "setDynParams" | "commitEdit" | "params" | "history" | "historyIndex">;
 
 function store<T>(initial: T): FakeStore<T> {
   let state = initial;
@@ -43,11 +43,15 @@ function fakeApi(panels: PanelContribution[]): SafelightAPI {
     setDynParam: () => {},
     setDynParams: () => {},
     commitEdit: async () => {},
+    params: { processVersion: 2 } as DevelopState["params"],
+    history: [],
+    historyIndex: -1,
   });
   const api = {
     react: { createElement: () => null },
     components: {},
     settings: { get: <T>(_key: string, fallback: T): T => fallback, set: () => {}, onChange: () => () => {} },
+    develop: { labels: { updateProcessing: "Update processing" } },
     stores: {
       useDevelopStore: develop,
       useCatalogStore: store({ photos: [] }),

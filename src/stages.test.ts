@@ -1,11 +1,11 @@
 import { describe, it, expect } from "vitest";
 import type { ProcessingStageContribution, UniformDeclaration } from "./safelight";
-import { alwaysStages, caStage, defringeStage, defringeV1Stage, distortionStage, vignetteStage } from "./stages";
+import { alwaysStages, caStage, defringeStage, defringeV1Stage, distortionStage, vignetteLightStage, vignetteStage } from "./stages";
 import { distortionUniforms } from "./distortion";
 import { computeStageUniforms, defaultState } from "./params";
 import manifest from "../safelight.json";
 
-const stages = [distortionStage, caStage, vignetteStage, defringeStage, defringeV1Stage];
+const stages = [distortionStage, caStage, vignetteLightStage, vignetteStage, defringeStage, defringeV1Stage];
 
 function sources(stage: ProcessingStageContribution): { glsl: string; uniforms: UniformDeclaration[] }[] {
   return [
@@ -120,7 +120,20 @@ describe("display-phase stages", () => {
   });
 
   it("leaves vignetting out of a photo's program while no vignetting applies", () => {
-    expect(vignetteStage.dormantWhen).toEqual({ vigK1: 0, vigK2: 0, vigK3: 0, vigManual: 0 });
+    for (const stage of [vignetteLightStage, vignetteStage]) {
+      expect(stage.dormantWhen).toEqual({ vigK1: 0, vigK2: 0, vigK3: 0, vigManual: 0 });
+    }
+  });
+
+  // Falloff is a share of the sensor's light, which a RAW reaches the stages
+  // with a tone curve laid over. Denoisers that draw from the source run at 50
+  // to 62 and would drop a gain made ahead of them; a negative is inverted at 900.
+  it("corrects vignetting in the sensor's light, after the denoisers and before a negative's inversion", () => {
+    expect(vignetteLightStage.phase).toBe("decode");
+    expect(vignetteLightStage.priority).toBeGreaterThan(62);
+    expect(vignetteLightStage.priority).toBeLessThan(80);
+    expect(vignetteLightStage.keepsDetail).toBe(true);
+    expect(vignetteLightStage.glsl).toContain("uApplyBaseCurve ? slUntone(lin) : lin");
   });
 });
 
@@ -249,8 +262,10 @@ describe("masks", () => {
 // white. Lensfun corrects vignetting before it undistorts, for the same reason.
 describe("vignetting on a corrected frame", () => {
   it("measures the radius where the pixel sits on the sensor, after the geometry warp", () => {
-    expect(vignetteStage.glsl).toContain("vec2 cen = srcUv - 0.5;");
-    expect(vignetteStage.glsl).not.toContain("sensorUv");
+    for (const { glsl } of [vignetteLightStage, vignetteStage]) {
+      expect(glsl).toContain("vec2 cen = srcUv - 0.5;");
+      expect(glsl).not.toContain("sensorUv");
+    }
   });
 });
 

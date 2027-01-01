@@ -16,6 +16,10 @@ const controller = vi.hoisted(() => ({
 
 vi.mock("../controller", () => ({
   getUIStore: () => <T>(select: (s: LensUIState) => T) => select(controller.ui!),
+  updateVignetting: () => {
+    controller.updates.push({ patch: {}, label: "update vignetting" });
+    return Promise.resolve();
+  },
   updateState: (patch: Record<string, unknown>, label?: string) => {
     controller.updates.push({ patch, label });
     return Promise.resolve();
@@ -132,6 +136,7 @@ const uiState = (over: Partial<LensUIState> = {}): LensUIState => ({
   photoId: "p1",
   status: null,
   busy: false,
+  olderVignetting: false,
   imports: [],
   ...over,
 });
@@ -226,6 +231,16 @@ describe("Lens Correction panel", () => {
     controller.ui = uiState({ status: "Auto CA failed." });
     const line = findAll(rig().render(), (e) => e.type === Text && textOf(e) === "Auto CA failed.")[0];
     expect(line.props).toMatchObject({ size: "xs", tone: "muted", role: "status" });
+  });
+
+  it("offers to update vignetting only while the photo's is in the older order", () => {
+    const button = () => findAll(rig().render(), (e) => e.type === Button && textOf(e) === "Update vignetting");
+    expect(button()).toEqual([]);
+    controller.ui = uiState({ olderVignetting: true });
+    const [update] = button();
+    expect(update.props.title).toMatch(/Undo puts it back/);
+    (update.props.onClick as () => void)();
+    expect(controller.updates).toEqual([{ patch: {}, label: "update vignetting" }]);
   });
 
   it("heads each maker's lenses with the kit's section and shows details in muted text", () => {

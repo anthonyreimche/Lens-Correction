@@ -5,7 +5,7 @@
 // the panel renders from. Mirrors core's resolveLensForPhoto + renderer binding.
 
 import type { StoreApi, UseBoundStore } from "zustand";
-import type { SafelightAPI, ExifData, CatalogPhoto, ComputeUniformsInput, DevelopState, ProcessingStageContribution } from "./safelight";
+import type { SafelightAPI, ExifData, CatalogPhoto, ComputeUniformsInput, DevelopState, EditSnapshot, ProcessingStageContribution } from "./safelight";
 import type { ResolvedProfile } from "./db/types";
 import {
   loadLensDb,
@@ -23,12 +23,16 @@ import { importLcpFile, importedLcps, removeLcp } from "./features/parse-lcp";
 import { estimateAutoCa } from "./features/auto-ca";
 import {
   type LensState,
+  type VignetteOrder,
+  STAGE,
   STATE_KEY,
+  VIGNETTE_ORDER_KEY,
   computeStageUniforms,
   normalizeState,
   defaultState,
 } from "./params";
 import { alwaysStages } from "./stages";
+import { vignetteOrder } from "./vignette-order";
 
 export interface LensUIState {
   /** The profile actually applied to the GPU (null in off/manual or no match). */
@@ -42,6 +46,9 @@ export interface LensUIState {
   /** Transient status line (auto-CA progress, LCP import result). */
   status: string | null;
   busy: boolean;
+  /** The photo's vignetting is still corrected after the tone curve, which
+   *  updateVignetting changes. */
+  olderVignetting: boolean;
   /** Imported lens profile files, for the panel to list and remove. */
   imports: ImportedItem[];
 }
@@ -78,8 +85,10 @@ export function initController(a: SafelightAPI): void {
     photoId: null,
     status: null,
     busy: false,
+    olderVignetting: false,
     imports: [],
   }));
+  if (!api.settings.get(LIGHT_SINCE_KEY, 0)) api.settings.set(LIGHT_SINCE_KEY, Date.now());
 
   for (const s of alwaysStages) api.registerProcessingStage(fillsComputed(s) ? { ...s, computeUniforms: computeUniformsOf(s.id) } : s);
 
@@ -90,7 +99,12 @@ export function initController(a: SafelightAPI): void {
       s.sourceSize?.native !== prev.sourceSize?.native ||
       s.sourceSize?.fullWidth !== prev.sourceSize?.fullWidth ||
       s.sourceSize?.fullHeight !== prev.sourceSize?.fullHeight;
-    if (s.photoId !== prev.photoId || s.paramBag?.[STATE_KEY] !== prev.paramBag?.[STATE_KEY] || sizeChanged) void recompute();
+    // A step can change the order alone: an update of the processing, or its undo.
+    // It may bring the order's value along, which the panel still has to hear of.
+    const held = s.paramBag?.[VIGNETTE_ORDER_KEY];
+    const moved = s.history !== prev.history || s.historyIndex !== prev.historyIndex;
+    const orderChanged = held !== prev.paramBag?.[VIGNETTE_ORDER_KEY] || (moved && held !== (openOrder(s) === "light" ? 1 : 0));
+    if (s.photoId !== prev.photoId || s.paramBag?.[STATE_KEY] !== prev.paramBag?.[STATE_KEY] || sizeChanged || orderChanged) void recompute();
   });
   void loadLensDb().then(() => recompute());
   void recompute();
@@ -150,6 +164,20 @@ function decodedSize(dev: DevelopState, photo: CatalogPhoto | null): { width: nu
   const h = photo?.height ?? 0;
   return w > 0 && h > 0 ? { width: w, height: h } : undefined;
 }
+
+// ─── The vignetting's order ──────────────────────────────────────────────────
+
+/** Setting: when this computer first ran a version that corrects vignetting in
+ *  the sensor's light, in ms. An edit begun before keeps the older order. */
+const LIGHT_SINCE_KEY = "vignetteLightSince";
+
+const orderOf = (stack: readonly EditSnapshot[], cursor: number): VignetteOrder =>
+  vignetteOrder(stack, cursor, api.settings.get(LIGHT_SINCE_KEY, 0), api.develop.labels.updateProcessing);
+
+const openOrder = (dev: DevelopState): VignetteOrder => orderOf(dev.history, dev.historyIndex);
+
+const correctsInOlderOrder = (uniforms: Record<string, number>): boolean =>
+  ["vigK1", "vigK2", "vigK3", "vigManual"].some((key) => uniforms[`${STAGE.vignette}.${key}`] !== 0);
 
 // ─── Resolution ──────────────────────────────────────────────────────────────
 
@@ -229,8 +257,9 @@ export async function recompute(): Promise<void> {
     cacheProfile = profile;
   }
 
-  const uniforms = computeStageUniforms(state, profile, aspect, decodedSize(api.stores.useDevelopStore.getState(), photo));
-  api.stores.useDevelopStore.getState().setDynParams(uniforms);
+  const now = api.stores.useDevelopStore.getState();
+  const uniforms = computeStageUniforms(state, profile, aspect, decodedSize(now, photo), openOrder(now));
+  now.setDynParams(uniforms);
 
   const db = getCachedLensDb();
   let detectedName = profile?.lensName ?? null;
@@ -245,6 +274,9 @@ export async function recompute(): Promise<void> {
     source: profile?.source ?? null,
     state,
     photoId,
+    // Update processing moves a photo on process version 1, vignetting included,
+    // and a rendered file has no tone curve to correct ahead of.
+    olderVignetting: correctsInOlderOrder(uniforms) && now.params.processVersion >= 2 && isRawPhoto(photo) !== false,
   });
 }
 
@@ -258,6 +290,19 @@ export function updateState(patch: Partial<LensState>, commitLabel?: string): Pr
   return recompute().then(() => {
     if (commitLabel) void api.stores.useDevelopStore.getState().commitEdit(commitLabel);
   });
+}
+
+/** Correct the open photo's vignetting in the sensor's light from now on, as one
+ *  history step, so Undo gives the photo its older look back. */
+export async function updateVignetting(): Promise<void> {
+  const { photoId, commitEdit } = api.stores.useDevelopStore.getState();
+  if (!photoId) return;
+  await commitEdit("Edit");
+  const dev = api.stores.useDevelopStore.getState();
+  if (dev.photoId !== photoId) return;
+  const photo = currentPhoto();
+  const values = computeStageUniforms(readState(), cacheProfile, photoAspect(photo), decodedSize(dev, photo), "light");
+  await api.catalog.applyBagPatch(photoId, values, api.develop.labels.updateProcessing);
 }
 
 /** Pick a specific Lensfun lens (manual picker). Switches to profile mode and
@@ -408,7 +453,10 @@ function exportValues(input: ComputeUniformsInput): Promise<Record<string, numbe
       const state = normalizeState(input.paramBag[STATE_KEY], api.settings.get("autoApply", true));
       const aspect = photoAspect(input.photo);
       const profile = await resolveProfile(state, input.photo, aspect);
-      return computeStageUniforms(state, profile, aspect, input.sourceSize);
+      const edit = await api.catalog.getEditState(input.photo.id);
+      const order =
+        input.paramBag[VIGNETTE_ORDER_KEY] === 1 ? "light" : orderOf(edit?.stack ?? [], edit?.currentIndex ?? -1);
+      return computeStageUniforms(state, profile, aspect, input.sourceSize, order);
     })();
     forExport.set(input, values);
   }

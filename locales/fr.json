@@ -27,6 +27,8 @@
   "Distortion": "Distorsion",
   "Chromatic aberration": "Aberration chromatique",
   "Vignetting": "Vignettage",
+  "Update vignetting": "Mettre à jour le vignettage",
+  "This photo's vignetting is corrected after the RAW tone curve, as before version 1.6.0, which leaves bright corners too bright and dark ones too dark. Update it to correct the light itself. Its look can change. Undo puts it back.": "Le vignettage de cette photo est corrigé après la courbe de tons du RAW, comme avant la version 1.6.0, ce qui laisse les coins clairs trop lumineux et les coins sombres trop sombres. Mettez-la à jour pour corriger la lumière elle-même. Son rendu peut changer. Annuler rétablit l'ancien.",
   "Imported profiles ({count})": "Profils importés ({count})",
   "Remove {name}": "Retirer {name}",
   "Remove": "Retirer",

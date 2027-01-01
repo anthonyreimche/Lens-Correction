@@ -11,6 +11,7 @@ import type { LensfunLens } from "../db/types";
 import {
   getUIStore,
   updateState,
+  updateVignetting,
   pickLens,
   runAutoCa,
   clearAutoCa,
@@ -222,6 +223,7 @@ export function createLensPanel(api: SafelightAPI) {
     const status = useUI((s) => s.status);
     const busy = useUI((s) => s.busy);
     const imports = useUI((s) => s.imports);
+    const olderVignetting = useUI((s) => s.olderVignetting);
     const [importsOpen, setImportsOpen] = React.useState(false);
     const [pickerOpen, setPickerOpen] = React.useState(false);
     const [advancedOpen, setAdvancedOpen] = React.useState(false);
@@ -318,6 +320,21 @@ export function createLensPanel(api: SafelightAPI) {
           })
         : null;
 
+    const updateBlock = olderVignetting
+      ? h(
+          ui.Button,
+          {
+            key: "update",
+            variant: "ghost",
+            size: "sm",
+            full: true,
+            onClick: () => void updateVignetting(),
+            title: t("This photo's vignetting is corrected after the RAW tone curve, as before version 1.6.0, which leaves bright corners too bright and dark ones too dark. Update it to correct the light itself. Its look can change. Undo puts it back."),
+          },
+          t("Update vignetting"),
+        )
+      : null;
+
     const autoCaBlock =
       state.mode !== "off"
         ? h(
@@ -376,6 +393,7 @@ export function createLensPanel(api: SafelightAPI) {
       h(ModeToggle, { mode: state.mode }),
       profileBlock,
       sliderBlock,
+      updateBlock,
       autoCaBlock,
       advancedBlock,
       statusLine,

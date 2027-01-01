@@ -1,10 +1,10 @@
 // Lens Correction for Safelight — MIT licensed (see LICENSE).
-// The four GPU processing-stage contributions that reproduce the core lens
+// The GPU processing-stage contributions that reproduce the core lens
 // pipeline. Each stage's inline GLSL is spliced into the develop shader at its
 // phase marker and operates on the marker's working variable:
 //   geometry      → vec2 srcUv   (mutable source UV, before sampling)
-//   decode        → vec3 lin     (scene-linear color; CA replaces it via a prepass)
-//   scene-linear  → vec3 lin
+//   decode        → vec3 lin     (scene-linear color; CA replaces it via a prepass, vignetting scales it)
+//   scene-linear  → vec3 lin     (vignetting in the older order, and in masks)
 //   effects       → vec3 c       (display-encoded color)
 // uImageAspect, srcUv, vUv and luma() are provided by the host shader.
 //
@@ -16,7 +16,7 @@
 // the panel's state, which lives under its own bag key, so opening a photo
 // never marks it edited.
 
-import type { ProcessingStageContribution } from "./safelight";
+import type { ProcessingStageContribution, UniformDeclaration } from "./safelight";
 import { STAGE } from "./params";
 
 // ─── Distortion + auto-crop (geometry) ──────────────────────────────────────
@@ -145,24 +145,29 @@ export const caStage: ProcessingStageContribution = {
   `,
 };
 
-// ─── Vignetting (scene-linear) ──────────────────────────────────────────────
+// ─── Vignetting ─────────────────────────────────────────────────────────────
 // The falloff happened where the light landed on the sensor, so the radius is
 // taken from srcUv after the geometry warp, as Lensfun corrects vignetting
 // before it undistorts. Measured on the corrected frame instead, a corner that
 // shows light from inside the sensor got the sensor corner's far larger gain.
+//
+// It is a share of the light, so vignetteLightStage undoes it on the decode
+// itself: a RAW reaches the stages with the baseline tone laid over it, and
+// that curve isn't a straight line, so the same gain after it lifts a bright
+// corner past the centre and leaves a dark one short of it. Versions before 1.6.0 corrected there, in
+// vignetteStage, which photos edited with them still use. On each photo the
+// other stage's values are 0 (computeStageUniforms), so it is dormant.
 
-export const vignetteStage: ProcessingStageContribution = {
-  id: STAGE.vignette,
-  name: "Lens Vignetting",
-  phase: "scene-linear",
-  dormantWhen: { vigK1: 0, vigK2: 0, vigK3: 0, vigManual: 0 },
-  uniforms: [
-    { key: "vigK1", glslType: "float", default: 0, computed: true },
-    { key: "vigK2", glslType: "float", default: 0, computed: true },
-    { key: "vigK3", glslType: "float", default: 0, computed: true },
-    { key: "vigManual", glslType: "float", default: 0, computed: true },
-  ],
-  glsl: `
+const VIGNETTE_UNIFORMS: UniformDeclaration[] = [
+  { key: "vigK1", glslType: "float", default: 0, computed: true },
+  { key: "vigK2", glslType: "float", default: 0, computed: true },
+  { key: "vigK3", glslType: "float", default: 0, computed: true },
+  { key: "vigManual", glslType: "float", default: 0, computed: true },
+];
+
+const VIGNETTE_AT_REST = { vigK1: 0, vigK2: 0, vigK3: 0, vigManual: 0 };
+
+const VIGNETTE_GAIN = `
     vec2 cen = srcUv - 0.5;
     vec2 phys = vec2(cen.x * uImageAspect, cen.y);
     float halfDiag = 0.5 * sqrt(uImageAspect * uImageAspect + 1.0);
@@ -181,7 +186,35 @@ export const vignetteStage: ProcessingStageContribution = {
         ? 1.0 + (1.0 - fo) * (vigManual / 100.0)
         : 1.0 - (1.0 - fo) * (-vigManual / 100.0);
       fac *= mn;
-    }
+    }`;
+
+// After the denoisers and other decode stages that draw from the source, whose
+// results would drop a gain made ahead of them (Moiré Reduction 50, Wavelet
+// Noise Reduction 60 to 62), and before Astrophotography (80) and a negative's
+// inversion (900).
+export const vignetteLightStage: ProcessingStageContribution = {
+  id: STAGE.vignetteLight,
+  name: "Lens Vignetting",
+  phase: "decode",
+  priority: 70,
+  keepsDetail: true,
+  dormantWhen: VIGNETTE_AT_REST,
+  // vigInLight is VIGNETTE_ORDER_KEY: stored with the photo, read by no shader.
+  uniforms: [...VIGNETTE_UNIFORMS, { key: "vigInLight", glslType: "int", default: 0, computed: true }],
+  glsl: `${VIGNETTE_GAIN}
+    vec3 fallen = uApplyBaseCurve ? slUntone(lin) : lin;
+    vec3 even = fallen * clamp(fac, 0.0, 4.0);
+    lin += uApplyBaseCurve ? baselineTone(even) - baselineTone(fallen) : even - fallen;
+  `,
+};
+
+export const vignetteStage: ProcessingStageContribution = {
+  id: STAGE.vignette,
+  name: "Lens Vignetting (after the tone curve)",
+  phase: "scene-linear",
+  dormantWhen: VIGNETTE_AT_REST,
+  uniforms: VIGNETTE_UNIFORMS,
+  glsl: `${VIGNETTE_GAIN}
     lin *= clamp(fac, 0.0, 4.0);
   `,
   // A mask's copy multiplies in the mask's own manual vignetting on top of the
@@ -290,6 +323,7 @@ export const defringeV1Stage: ProcessingStageContribution = {
 export const alwaysStages: ProcessingStageContribution[] = [
   caStage,
   distortionStage,
+  vignetteLightStage,
   vignetteStage,
   defringeStage,
   defringeV1Stage,

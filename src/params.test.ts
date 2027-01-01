@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import type { ResolvedProfile } from "./db/types";
-import { STAGE, computeStageUniforms, defaultState, type LensState } from "./params";
+import { STAGE, VIGNETTE_ORDER_KEY, computeStageUniforms, defaultState, type LensState } from "./params";
 import { computeAutoCropScale } from "./db/auto-crop";
 import { distortionUniforms } from "./distortion";
 import { parseRafTables, RAF_HEADER_BYTES, rafMetadataRange, rafToResolved } from "./features/parse-raf";
@@ -128,5 +128,29 @@ describe("computeStageUniforms — CA reach", () => {
     const rt = 5 / 3;
     const corner = Math.max(Math.abs(1e-4 * rt * rt - 2e-4 * rt), Math.abs(-5e-5 * rt * rt + 1e-4 * rt));
     expect(ca(u, "caReach")).toBeGreaterThanOrEqual(Math.ceil(corner * halfDiag) + 2);
+  });
+});
+
+describe("computeStageUniforms — the order vignetting is corrected in", () => {
+  const KEYS = ["vigK1", "vigK2", "vigK3", "vigManual"];
+  const values = (u: Record<string, number>, stage: string) => KEYS.map((key) => u[`${stage}.${key}`]);
+  const falloff = lensfun({ vignetting: { k: [-0.4, -0.2, 0.1] } });
+  const REST = [0, 0, 0, 0];
+
+  it.each([
+    ["a profile", state(), [-0.4, -0.2, 0.1, 0]],
+    ["the manual slider", state({ mode: "manual", vignetting: 40 }), [0, 0, 0, 40]],
+    ["a profile with vignetting off", state({ vignetteEnabled: false }), REST],
+    ["nothing", state({ mode: "off", vignetting: 40 }), REST],
+  ])("gives %s to one stage only", (_, s, want) => {
+    const light = computeStageUniforms(s, falloff, 1.5);
+    expect(values(light, STAGE.vignetteLight)).toEqual(want);
+    expect(values(light, STAGE.vignette)).toEqual(REST);
+    expect(light[VIGNETTE_ORDER_KEY]).toBe(1);
+
+    const tone = computeStageUniforms(s, falloff, 1.5, undefined, "tone");
+    expect(values(tone, STAGE.vignetteLight)).toEqual(REST);
+    expect(values(tone, STAGE.vignette)).toEqual(want);
+    expect(tone[VIGNETTE_ORDER_KEY]).toBe(0);
   });
 });

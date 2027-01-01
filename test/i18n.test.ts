@@ -24,6 +24,10 @@ const controller = vi.hoisted(() => ({
 
 vi.mock("../src/controller", () => ({
   getUIStore: () => <T>(select: (s: LensUIState) => T) => select(controller.ui!),
+  updateVignetting: () => {
+    controller.updates.push({ patch: {}, label: "update vignetting" });
+    return Promise.resolve();
+  },
   updateState: (patch: Record<string, unknown>, label?: string) => {
     controller.updates.push({ patch, label });
     return Promise.resolve();
@@ -165,6 +169,7 @@ const uiState = (over: Partial<LensUIState> = {}, mode: LensMode = "profile"): L
   photoId: "p1",
   status: null,
   busy: false,
+  olderVignetting: false,
   imports: [{ kind: "xml", key: "mine.xml", label: "mine.xml (1 lens)" }],
   ...over,
 });
@@ -199,7 +204,7 @@ function shownKeys(): Set<string> {
     for (const k of asked) keys.add(k);
   };
   for (const source of ["lensfun", "embedded", "lcp", "manual"] as const) show(uiState({ source, detectedName: "Lens" }));
-  show(uiState({ busy: true, status: "Done." }, "manual"));
+  show(uiState({ busy: true, status: "Done.", olderVignetting: true }, "manual"));
   show(uiState(), [CANON_50], "zzz");
   show(uiState(), [CANON_50]);
   const { api, asked } = fakeApi();

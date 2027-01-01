@@ -72,10 +72,15 @@ const STAGE = {
 	distortion: `${EXT_ID}.distortion`,
 	ca: `${EXT_ID}.ca`,
 	vignette: `${EXT_ID}.vignette`,
+	vignetteLight: `${EXT_ID}.vignette-light`,
 	defringe: `${EXT_ID}.defringe`,
 	defringeV1: `${EXT_ID}.defringe-v1`
 };
 const STATE_KEY = `${EXT_ID}:state`;
+/** 1 on a photo whose vignetting is corrected in the sensor's light, else 0.
+*  A computed value, so it is stored with the photo and a paste, a preset or
+*  Copy Settings never carries it to another. */
+const VIGNETTE_ORDER_KEY = `${STAGE.vignetteLight}.vigInLight`;
 function defaultState(autoApply) {
 	return {
 		mode: autoApply ? "profile" : "off",
@@ -169,9 +174,10 @@ function caReach(value, size) {
 * `aspect` is the image's width/height (for CPU auto-crop and the CA prepass's
 * radius normalization; the in-shader stages use the engine's uImageAspect).
 * `size` is the decoded photo's pixels, which the CA stage's reach is counted
-* in; without it the reach is 0.
+* in; without it the reach is 0. `order` says which of the two vignetting
+* stages corrects the photo; the other one's values stay 0.
 */
-function computeStageUniforms(state, profile, aspect, size) {
+function computeStageUniforms(state, profile, aspect, size, order = "light") {
 	const out = {};
 	const set = (stageId, key, value) => {
 		out[qk(stageId, key)] = value;
@@ -226,16 +232,20 @@ function computeStageUniforms(state, profile, aspect, size) {
 		set(STAGE.ca, "tcaRScale", 1);
 	}
 	set(STAGE.ca, "caReach", size ? caReach((key) => out[qk(STAGE.ca, key)], size) : 0);
-	set(STAGE.vignette, "vigManual", mode === "manual" ? state.vignetting : 0);
-	if (useProfile && profile.vignetting && state.vignetteEnabled) {
-		set(STAGE.vignette, "vigK1", profile.vignetting.k[0]);
-		set(STAGE.vignette, "vigK2", profile.vignetting.k[1]);
-		set(STAGE.vignette, "vigK3", profile.vignetting.k[2]);
-	} else {
-		set(STAGE.vignette, "vigK1", 0);
-		set(STAGE.vignette, "vigK2", 0);
-		set(STAGE.vignette, "vigK3", 0);
+	const vigK = useProfile && state.vignetteEnabled && profile.vignetting?.k || [
+		0,
+		0,
+		0
+	];
+	const vigManual = mode === "manual" ? state.vignetting : 0;
+	for (const [stageId, at] of [[STAGE.vignetteLight, "light"], [STAGE.vignette, "tone"]]) {
+		const on = order === at;
+		set(stageId, "vigManual", on ? vigManual : 0);
+		set(stageId, "vigK1", on ? vigK[0] : 0);
+		set(stageId, "vigK2", on ? vigK[1] : 0);
+		set(stageId, "vigK3", on ? vigK[2] : 0);
 	}
+	out[VIGNETTE_ORDER_KEY] = order === "light" ? 1 : 0;
 	set(STAGE.defringe, "dfAmount", mode !== "off" ? state.defringe : 0);
 	set(STAGE.defringe, "dfPurpleHue", mode !== "off" ? state.defringePurpleHue : 0);
 	set(STAGE.defringe, "dfGreenHue", mode !== "off" ? state.defringeGreenHue : 0);
@@ -423113,43 +423123,39 @@ const caStage = {
     }
   `
 };
-const vignetteStage = {
-	id: STAGE.vignette,
-	name: "Lens Vignetting",
-	phase: "scene-linear",
-	dormantWhen: {
-		vigK1: 0,
-		vigK2: 0,
-		vigK3: 0,
-		vigManual: 0
+const VIGNETTE_UNIFORMS = [
+	{
+		key: "vigK1",
+		glslType: "float",
+		default: 0,
+		computed: true
 	},
-	uniforms: [
-		{
-			key: "vigK1",
-			glslType: "float",
-			default: 0,
-			computed: true
-		},
-		{
-			key: "vigK2",
-			glslType: "float",
-			default: 0,
-			computed: true
-		},
-		{
-			key: "vigK3",
-			glslType: "float",
-			default: 0,
-			computed: true
-		},
-		{
-			key: "vigManual",
-			glslType: "float",
-			default: 0,
-			computed: true
-		}
-	],
-	glsl: `
+	{
+		key: "vigK2",
+		glslType: "float",
+		default: 0,
+		computed: true
+	},
+	{
+		key: "vigK3",
+		glslType: "float",
+		default: 0,
+		computed: true
+	},
+	{
+		key: "vigManual",
+		glslType: "float",
+		default: 0,
+		computed: true
+	}
+];
+const VIGNETTE_AT_REST = {
+	vigK1: 0,
+	vigK2: 0,
+	vigK3: 0,
+	vigManual: 0
+};
+const VIGNETTE_GAIN = `
     vec2 cen = srcUv - 0.5;
     vec2 phys = vec2(cen.x * uImageAspect, cen.y);
     float halfDiag = 0.5 * sqrt(uImageAspect * uImageAspect + 1.0);
@@ -423168,7 +423174,33 @@ const vignetteStage = {
         ? 1.0 + (1.0 - fo) * (vigManual / 100.0)
         : 1.0 - (1.0 - fo) * (-vigManual / 100.0);
       fac *= mn;
-    }
+    }`;
+const vignetteLightStage = {
+	id: STAGE.vignetteLight,
+	name: "Lens Vignetting",
+	phase: "decode",
+	priority: 70,
+	keepsDetail: true,
+	dormantWhen: VIGNETTE_AT_REST,
+	uniforms: [...VIGNETTE_UNIFORMS, {
+		key: "vigInLight",
+		glslType: "int",
+		default: 0,
+		computed: true
+	}],
+	glsl: `${VIGNETTE_GAIN}
+    vec3 fallen = uApplyBaseCurve ? slUntone(lin) : lin;
+    vec3 even = fallen * clamp(fac, 0.0, 4.0);
+    lin += uApplyBaseCurve ? baselineTone(even) - baselineTone(fallen) : even - fallen;
+  `
+};
+const vignetteStage = {
+	id: STAGE.vignette,
+	name: "Lens Vignetting (after the tone curve)",
+	phase: "scene-linear",
+	dormantWhen: VIGNETTE_AT_REST,
+	uniforms: VIGNETTE_UNIFORMS,
+	glsl: `${VIGNETTE_GAIN}
     lin *= clamp(fac, 0.0, 4.0);
   `,
 	mask: { maskable: true }
@@ -423275,10 +423307,27 @@ const defringeV1Stage = {
 const alwaysStages = [
 	caStage,
 	distortionStage,
+	vignetteLightStage,
 	vignetteStage,
 	defringeStage,
 	defringeV1Stage
 ];
+
+//#endregion
+//#region src/vignette-order.ts
+/** The label Reset all edits gives its step. */
+const RESET_LABEL = "Reset";
+/** The order for the edit whose history is `stack`, standing on `cursor`.
+*  `since` is when this computer first ran a version with the light's order,
+*  and `updateLabel` the label Update processing gives its step. */
+function vignetteOrder(stack, cursor, since, updateLabel) {
+	const steps = stack[0]?.label === "Original" ? stack.slice(1) : stack;
+	if (steps.length === 0) return "light";
+	const at = stack[cursor] ?? stack[stack.length - 1];
+	if ((at.params.processVersion ?? 1) < 2) return "tone";
+	if (steps[0].timestamp >= since) return "light";
+	return stack.slice(0, stack.indexOf(at) + 1).some((step) => step.paramBag?.[VIGNETTE_ORDER_KEY] === 1 || step.timestamp >= since && (step.label === RESET_LABEL || step.label === updateLabel)) ? "light" : "tone";
+}
 
 //#endregion
 //#region src/controller.ts
@@ -423302,15 +423351,20 @@ function initController(a) {
 		photoId: null,
 		status: null,
 		busy: false,
+		olderVignetting: false,
 		imports: []
 	}));
+	if (!api.settings.get(LIGHT_SINCE_KEY, 0)) api.settings.set(LIGHT_SINCE_KEY, Date.now());
 	for (const s of alwaysStages) api.registerProcessingStage(fillsComputed(s) ? {
 		...s,
 		computeUniforms: computeUniformsOf(s.id)
 	} : s);
 	unsubDevelop = api.stores.useDevelopStore.subscribe((s, prev) => {
 		const sizeChanged = s.sourceSize?.native !== prev.sourceSize?.native || s.sourceSize?.fullWidth !== prev.sourceSize?.fullWidth || s.sourceSize?.fullHeight !== prev.sourceSize?.fullHeight;
-		if (s.photoId !== prev.photoId || s.paramBag?.[STATE_KEY] !== prev.paramBag?.[STATE_KEY] || sizeChanged) recompute();
+		const held = s.paramBag?.[VIGNETTE_ORDER_KEY];
+		const moved = s.history !== prev.history || s.historyIndex !== prev.historyIndex;
+		const orderChanged = held !== prev.paramBag?.[VIGNETTE_ORDER_KEY] || moved && held !== (openOrder(s) === "light" ? 1 : 0);
+		if (s.photoId !== prev.photoId || s.paramBag?.[STATE_KEY] !== prev.paramBag?.[STATE_KEY] || sizeChanged || orderChanged) recompute();
 	});
 	loadLensDb().then(() => recompute());
 	recompute();
@@ -423379,6 +423433,17 @@ function decodedSize(dev, photo) {
 		height: h
 	} : void 0;
 }
+/** Setting: when this computer first ran a version that corrects vignetting in
+*  the sensor's light, in ms. An edit begun before keeps the older order. */
+const LIGHT_SINCE_KEY = "vignetteLightSince";
+const orderOf = (stack, cursor) => vignetteOrder(stack, cursor, api.settings.get(LIGHT_SINCE_KEY, 0), api.develop.labels.updateProcessing);
+const openOrder = (dev) => orderOf(dev.history, dev.historyIndex);
+const correctsInOlderOrder = (uniforms) => [
+	"vigK1",
+	"vigK2",
+	"vigK3",
+	"vigManual"
+].some((key) => uniforms[`${STAGE.vignette}.${key}`] !== 0);
 async function resolveProfile(state, photo, aspect) {
 	const exif = photo?.exif ?? {};
 	const photoId = photo?.id ?? null;
@@ -423433,8 +423498,9 @@ async function recompute() {
 		cacheKey = key;
 		cacheProfile = profile;
 	}
-	const uniforms = computeStageUniforms(state, profile, aspect, decodedSize(api.stores.useDevelopStore.getState(), photo));
-	api.stores.useDevelopStore.getState().setDynParams(uniforms);
+	const now = api.stores.useDevelopStore.getState();
+	const uniforms = computeStageUniforms(state, profile, aspect, decodedSize(now, photo), openOrder(now));
+	now.setDynParams(uniforms);
 	const db = getCachedLensDb();
 	let detectedName = profile?.lensName ?? null;
 	if (!detectedName && db) {
@@ -423446,7 +423512,8 @@ async function recompute() {
 		detectedName,
 		source: profile?.source ?? null,
 		state,
-		photoId
+		photoId,
+		olderVignetting: correctsInOlderOrder(uniforms) && now.params.processVersion >= 2 && isRawPhoto(photo) !== false
 	});
 }
 /** Merge a patch into the persisted LensState, re-render live, and optionally
@@ -423460,6 +423527,18 @@ function updateState(patch, commitLabel) {
 	return recompute().then(() => {
 		if (commitLabel) api.stores.useDevelopStore.getState().commitEdit(commitLabel);
 	});
+}
+/** Correct the open photo's vignetting in the sensor's light from now on, as one
+*  history step, so Undo gives the photo its older look back. */
+async function updateVignetting() {
+	const { photoId, commitEdit } = api.stores.useDevelopStore.getState();
+	if (!photoId) return;
+	await commitEdit("Edit");
+	const dev = api.stores.useDevelopStore.getState();
+	if (dev.photoId !== photoId) return;
+	const photo = currentPhoto();
+	const values = computeStageUniforms(readState(), cacheProfile, photoAspect$1(photo), decodedSize(dev, photo), "light");
+	await api.catalog.applyBagPatch(photoId, values, api.develop.labels.updateProcessing);
 }
 /** Pick a specific Lensfun lens (manual picker). Switches to profile mode and
 *  remembers the choice for this lens or body via settings. */
@@ -423646,7 +423725,10 @@ function exportValues(input) {
 		values = (async () => {
 			const state = normalizeState(input.paramBag[STATE_KEY], api.settings.get("autoApply", true));
 			const aspect = photoAspect$1(input.photo);
-			return computeStageUniforms(state, await resolveProfile(state, input.photo, aspect), aspect, input.sourceSize);
+			const profile = await resolveProfile(state, input.photo, aspect);
+			const edit = await api.catalog.getEditState(input.photo.id);
+			const order = input.paramBag[VIGNETTE_ORDER_KEY] === 1 ? "light" : orderOf(edit?.stack ?? [], edit?.currentIndex ?? -1);
+			return computeStageUniforms(state, profile, aspect, input.sourceSize, order);
 		})();
 		forExport.set(input, values);
 	}
@@ -423895,6 +423977,7 @@ function createLensPanel(api) {
 		const status = useUI((s) => s.status);
 		const busy = useUI((s) => s.busy);
 		const imports = useUI((s) => s.imports);
+		const olderVignetting = useUI((s) => s.olderVignetting);
 		const [importsOpen, setImportsOpen] = React.useState(false);
 		const [pickerOpen, setPickerOpen] = React.useState(false);
 		const [advancedOpen, setAdvancedOpen] = React.useState(false);
@@ -423976,6 +424059,14 @@ function createLensPanel(api) {
 				state.mode === "manual" ? slider(t, "Vignetting", "vignetting", state.vignetting, -100, 100) : null
 			]
 		}) : null;
+		const updateBlock = olderVignetting ? h(ui.Button, {
+			key: "update",
+			variant: "ghost",
+			size: "sm",
+			full: true,
+			onClick: () => void updateVignetting(),
+			title: t("This photo's vignetting is corrected after the RAW tone curve, as before version 1.6.0, which leaves bright corners too bright and dark ones too dark. Update it to correct the light itself. Its look can change. Undo puts it back.")
+		}, t("Update vignetting")) : null;
 		const autoCaBlock = state.mode !== "off" ? h("div", {
 			key: "autoca",
 			style: {
@@ -424027,7 +424118,7 @@ function createLensPanel(api) {
 			display: "flex",
 			flexDirection: "column",
 			gap: 4
-		} }, h(ModeToggle, { mode: state.mode }), profileBlock, sliderBlock, autoCaBlock, advancedBlock, statusLine, pickerOpen ? h(PickerDialog, { onClose: () => setPickerOpen(false) }) : null);
+		} }, h(ModeToggle, { mode: state.mode }), profileBlock, sliderBlock, updateBlock, autoCaBlock, advancedBlock, statusLine, pickerOpen ? h(PickerDialog, { onClose: () => setPickerOpen(false) }) : null);
 		return h(api.components.Panel, {
 			id: "Lens Correction",
 			title: t("Lens Correction"),

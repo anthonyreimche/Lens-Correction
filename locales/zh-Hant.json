@@ -27,6 +27,8 @@
   "Distortion": "扭曲",
   "Chromatic aberration": "色差",
   "Vignetting": "暈影",
+  "Update vignetting": "更新暈影校正",
+  "This photo's vignetting is corrected after the RAW tone curve, as before version 1.6.0, which leaves bright corners too bright and dark ones too dark. Update it to correct the light itself. Its look can change. Undo puts it back.": "此相片的暈影在 RAW 色調曲線之後校正（與 1.6.0 之前的版本相同），明亮的邊角會過亮，暗的邊角會過暗。更新後將直接校正光線本身。相片外觀可能會改變。復原可還原。",
   "Imported profiles ({count})": "已匯入的描述檔（{count}）",
   "Remove {name}": "移除 {name}",
   "Remove": "移除",
