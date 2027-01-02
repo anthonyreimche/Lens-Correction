@@ -3,6 +3,7 @@
   "name": "Lens Correction",
   "version": "1.6.0",
   "description": "Profile, manual, and automatic lens correction — distortion, chromatic aberration, vignetting, and defringe. Powered by the Lensfun database, Adobe LCP profiles, embedded RAW correction metadata, and image-based auto CA.",
+  "icon": "https://cdn.jsdelivr.net/gh/anthonyreimche/Lens-Correction@main/media/icon.jpg",
   "author": "Anthony Reimche",
   "main": "dist/index.js",
   "keywords": [
