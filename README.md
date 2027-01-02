@@ -6,6 +6,8 @@ distortion, chromatic aberration, vignetting, and defringe — as an installable
 It corrects optical flaws automatically from your lens, and gives you precise manual control
 when you want it.
 
+![The Profile button straightens the columns of a wide-angle photo and lifts its dark corners; Off brings the bend back.](media/clip-profile.webp)
+
 ## Features
 
 - **Automatic profile correction** from the [Lensfun](https://lensfun.github.io/) database
